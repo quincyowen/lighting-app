@@ -21,6 +21,20 @@ struct LightingApp: App {
                 Button("Save As…") { session.saveAs() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
             }
+            CommandMenu("Import") {
+                importButton("GDTF Fixture…", extensions: ["gdtf"])
+                importButton("Open Fixture Library JSON…", extensions: ["json"])
+                importButton("QLC+ Fixture…", extensions: ["qxf", "xml"])
+                importButton("Lightkey CSV or TSV…", extensions: ["csv", "tsv", "txt"])
+                importButton("Lightkey Project…", extensions: ["lightkeyproj"])
+                Divider()
+                Button("grandMA2 XML…") { session.reportUnavailable(.grandma2) }
+                Button("grandMA3 XML…") { session.reportUnavailable(.grandma3) }
+                Button("Avolites D4…") { session.reportUnavailable(.avolitesD4) }
+                Button("Freestyler…") { session.reportUnavailable(.freestyler) }
+                Button("Hog XML…") { session.reportUnavailable(.hog) }
+                Button("MVR…") { session.reportUnavailable(.mvr) }
+            }
             CommandMenu("Show") {
                 Button(session.locked ? "Unlock Programming…" : "Lock for Volunteers") {
                     if session.locked { session.showUnlock = true } else { session.lock() }
@@ -30,6 +44,10 @@ struct LightingApp: App {
                 Button("Cancel MIDI Learn") { session.cancelLearn() }
             }
         }
+    }
+
+    private func importButton(_ title: String, extensions: [String]) -> some View {
+        Button(title) { session.importFile(extensions: extensions) }
     }
 }
 

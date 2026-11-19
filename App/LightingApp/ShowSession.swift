@@ -221,6 +221,66 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func importFile(extensions: [String]) {
+        guard !locked else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if extensions.contains("gdtf") {
+            panel.allowedContentTypes = [.data]
+        } else if extensions.contains("lightkeyproj") {
+            panel.allowedContentTypes = [.data, .xml]
+        } else if extensions.contains("json") {
+            panel.allowedContentTypes = [.json]
+        } else if extensions.contains("csv") {
+            panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+        } else {
+            panel.allowedContentTypes = [.xml, .data]
+        }
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        importExternal(data: data, filename: url.lastPathComponent)
+    }
+
+    func reportUnavailable(_ kind: ImportKind) {
+        alertText = ShowImport.hooks.first { $0.kind == kind }?.summary ?? "\(kind.rawValue) is not implemented."
+    }
+
+    func importExternal(data: Data, filename: String) {
+        guard !locked else { return }
+        do {
+            switch try ShowImport.importData(data, filename: filename, library: show.fixtureTypes) {
+            case .fixture(let type, let report):
+                var copy = show
+                var imported = type
+                imported.id = FixtureMath.uniqueID(type.id, taken: Set(copy.fixtureTypes.map(\.id)))
+                copy.fixtureTypes.append(imported)
+                try host.install(copy)
+                show = copy
+                lastGood = copy
+                markDirty()
+                status = "Imported \(imported.name)"
+                alertText = report.summary.isEmpty ? nil : report.summary
+                publishNow()
+            case .show(let imported, let report):
+                try host.install(imported)
+                show = imported
+                lastGood = imported
+                fileURL = nil
+                fileLabel = filename
+                selectedFixtureIDs = []
+                selectedPlaybackID = nil
+                selectedCueID = nil
+                selectDefaults()
+                markDirty()
+                status = "Imported \(filename)"
+                alertText = report.summary.isEmpty ? nil : report.summary
+                publishNow()
+            }
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
     func importPersonalities(data: Data, table: Bool) {
         guard !locked else { return }
         do {

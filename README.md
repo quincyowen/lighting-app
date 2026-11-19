@@ -12,7 +12,7 @@ swift run lightctl run Samples/sample-show.json --protocol artnet --ip 10.0.0.50
 swift run lightctl run Samples/sample-show.json --protocol sacn --multicast
 ```
 
-`swift test` runs 42 tests covering priority stacking, tracking, fades, move in black, ownership readback, linked cues, and the Art-Net and sACN packet layouts.
+`swift test` runs 48 tests covering priority stacking, tracking, fades, move in black, ownership readback, linked cues, fixture import, and the Art-Net and sACN packet layouts.
 
 ## Architecture
 
@@ -69,7 +69,9 @@ A cue or a playback can carry `links`. Each link is a verb (`activate`, `toggle`
 
 ### Bringing fixtures in
 
-`FixtureImport.openFixtureLibrary` reads [Open Fixture Library](https://open-fixture-library.org) JSON (MIT). It understands `availableChannels`, mode channel lists, `null` gaps, and fine-channel aliases (those become 16-bit). Matrix `repeatFor` blocks are not expanded.
+`FixtureImport.openFixtureLibrary` reads [Open Fixture Library](https://open-fixture-library.org) JSON (MIT). It understands `availableChannels`, mode channel lists, `null` gaps, fine-channel aliases (those become 16-bit), capability ranges, and the top-level `physical` object. Matrix `repeatFor` blocks and template channels are not expanded. The OFL catalog is not bundled.
+
+`ShowImport` also reads a GDTF 1.2 `.gdtf` zip (`description.xml`, DIN SPEC 15800), QLC+ `.qxf`, and a best-effort `.lightkeyproj` archive. Cues store attributes such as `dimmer` and `red`, not raw DMX slot numbers. A Lightkey import matches make, model, and mode against GDTF and OFL personalities already in the library. Native effects and other unmapped classes are listed instead of failing the import. grandMA2, grandMA3, Avolites D4, Freestyler, Hog, and MVR are named hooks only. Nothing from those consoles is bundled, and encrypted libraries are not decrypted.
 
 `FixtureImport.lightkeyTable` reads a CSV or TSV. Lightkey does not publish a stable fixture-export schema, so this is a documented subset:
 
@@ -204,7 +206,7 @@ While `run` is going, type `go`, `back`, `goto`, `release`, `fader`, `flash`, `t
 
 ## macOS app
 
-`App/LightingApp.xcodeproj` is the console. It is one SwiftUI app, macOS 14 or later, with Design and Live on the same show file. Design patches fixtures (Open Fixture Library JSON or the CSV/TSV table), edits groups, presets, cue lists, timing, tracking, full rig, move in black, and blackout-while-moving, and sets Art-Net or sACN output including a 10-port Storm10 map. Live is the volunteer surface: pages of playback buttons, a cue list with GO and BACK, faders, grand master, blackout, a priority stack, and a stage plot. Each fixture is drawn in its output color with an outline in the color of the playback that owns it. Lock hands the desk to a volunteer; the show's admin code (default `2468`) unlocks programming.
+`App/LightingApp.xcodeproj` is the console. It is one SwiftUI app, macOS 14 or later, with Design and Live on the same show file. The Import menu brings in GDTF, Open Fixture Library JSON, QLC+ .qxf, a Lightkey CSV/TSV, or a .lightkeyproj file. Design patches fixtures, edits groups, presets, cue lists, timing, tracking, full rig, move in black, and blackout-while-moving, and sets Art-Net or sACN output including a 10-port Storm10 map. Live is the volunteer surface: pages of playback buttons, a cue list with GO and BACK, faders, grand master, blackout, a priority stack, and a stage plot. Each fixture is drawn in its output color with an outline in the color of the playback that owns it. Lock hands the desk to a volunteer; the show's admin code (default `2468`) unlocks programming.
 
 The engine ticks at the show's `refreshHz` (44 by default) on a background queue. CoreMIDI notes feed `handleMIDI`, including learn. OSC arrives on the show's UDP port (default 8000) and uses the same addresses as `lightctl`, including cue-by-name. Shows are JSON. The app autosaves the open file, or `~/Library/Application Support/Lighting/Autosave.json` until the first Save As. Output defaults to loopback, which does not transmit. Art-Net and sACN send only after you apply a target in Output.
 
@@ -219,4 +221,4 @@ open .build/app/Build/Products/Debug/Lighting.app
 
 - An MCP server that exposes GO, fader, and the state snapshot as tools.
 - A Bitfocus Companion module and a Stream Deck plugin, both TypeScript, talking to the OSC surface above.
-- Richer effects (per-fixture phase, size, and attribute selection stored in cues) and a real Lightkey fixture-library importer once an export sample is in hand.
+- Richer effects (per-fixture phase, size, and attribute selection stored in cues).

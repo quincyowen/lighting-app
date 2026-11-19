@@ -42,6 +42,14 @@ public struct ChannelDef: Codable, Equatable {
     public var defaultValue: Double
     /// Occupies DMX addresses but is not a controllable attribute.
     public var gap: Bool
+    /// Name from the source file (GDTF attribute, OFL channel, QLC+ channel) before it was normalized.
+    public var sourceName: String?
+    /// DMX ranges inside this channel. Cues still store the attribute, not these slot numbers.
+    public var capabilities: [CapabilityRange]
+    /// Name of a wheel this channel indexes, when the source defines one.
+    public var wheel: String?
+    public var physicalFrom: Double?
+    public var physicalTo: Double?
 
     public init(
         attribute: String,
@@ -49,7 +57,12 @@ public struct ChannelDef: Codable, Equatable {
         resolution: Resolution = .bit8,
         fadeable: Bool = true,
         defaultValue: Double = 0,
-        gap: Bool = false
+        gap: Bool = false,
+        sourceName: String? = nil,
+        capabilities: [CapabilityRange] = [],
+        wheel: String? = nil,
+        physicalFrom: Double? = nil,
+        physicalTo: Double? = nil
     ) {
         self.attribute = attribute
         self.kind = kind
@@ -57,10 +70,16 @@ public struct ChannelDef: Codable, Equatable {
         self.fadeable = fadeable
         self.defaultValue = defaultValue
         self.gap = gap
+        self.sourceName = sourceName
+        self.capabilities = capabilities
+        self.wheel = wheel
+        self.physicalFrom = physicalFrom
+        self.physicalTo = physicalTo
     }
 
     private enum CodingKeys: String, CodingKey {
         case attribute, kind, resolution, fadeable, defaultValue, gap
+        case sourceName, capabilities, wheel, physicalFrom, physicalTo
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +90,11 @@ public struct ChannelDef: Codable, Equatable {
         fadeable = try c.decodeIfPresent(Bool.self, forKey: .fadeable) ?? (kind == .intensity || kind == .color || kind == .position || kind == .beam)
         defaultValue = try c.decodeIfPresent(Double.self, forKey: .defaultValue) ?? 0
         gap = try c.decodeIfPresent(Bool.self, forKey: .gap) ?? false
+        sourceName = try c.decodeIfPresent(String.self, forKey: .sourceName)
+        capabilities = try c.decodeIfPresent([CapabilityRange].self, forKey: .capabilities) ?? []
+        wheel = try c.decodeIfPresent(String.self, forKey: .wheel)
+        physicalFrom = try c.decodeIfPresent(Double.self, forKey: .physicalFrom)
+        physicalTo = try c.decodeIfPresent(Double.self, forKey: .physicalTo)
         if attribute.isEmpty && !gap {
             throw DecodingError.dataCorruptedError(
                 forKey: .attribute,
@@ -88,6 +112,95 @@ public struct ChannelDef: Codable, Equatable {
         try c.encode(fadeable, forKey: .fadeable)
         try c.encode(defaultValue, forKey: .defaultValue)
         try c.encode(gap, forKey: .gap)
+        try c.encodeIfPresent(sourceName, forKey: .sourceName)
+        if !capabilities.isEmpty { try c.encode(capabilities, forKey: .capabilities) }
+        try c.encodeIfPresent(wheel, forKey: .wheel)
+        try c.encodeIfPresent(physicalFrom, forKey: .physicalFrom)
+        try c.encodeIfPresent(physicalTo, forKey: .physicalTo)
+    }
+}
+
+/// One slot range on a channel, in DMX counts (0...255 or 0...65535). Cues do not store these.
+public struct CapabilityRange: Codable, Equatable {
+    public var name: String
+    public var dmxFrom: Int
+    public var dmxTo: Int
+    public var physicalFrom: Double?
+    public var physicalTo: Double?
+    public var wheelSlot: String?
+
+    public init(
+        name: String,
+        dmxFrom: Int,
+        dmxTo: Int,
+        physicalFrom: Double? = nil,
+        physicalTo: Double? = nil,
+        wheelSlot: String? = nil
+    ) {
+        self.name = name
+        self.dmxFrom = dmxFrom
+        self.dmxTo = dmxTo
+        self.physicalFrom = physicalFrom
+        self.physicalTo = physicalTo
+        self.wheelSlot = wheelSlot
+    }
+}
+
+public struct WheelSlot: Codable, Equatable {
+    public var name: String
+    public var color: String?
+
+    public init(name: String, color: String? = nil) {
+        self.name = name
+        self.color = color
+    }
+}
+
+public struct FixtureWheel: Codable, Equatable {
+    public var name: String
+    public var slots: [WheelSlot]
+
+    public init(name: String, slots: [WheelSlot]) {
+        self.name = name
+        self.slots = slots
+    }
+}
+
+/// Mechanical facts from GDTF or OFL. Lengths are millimetres, weight is kilograms.
+public struct PhysicalData: Codable, Equatable {
+    public var widthMM: Double?
+    public var heightMM: Double?
+    public var depthMM: Double?
+    public var weightKG: Double?
+    public var powerW: Double?
+    public var colorTemperature: Double?
+    public var beamAngleMin: Double?
+    public var beamAngleMax: Double?
+    public var panMax: Double?
+    public var tiltMax: Double?
+
+    public init(
+        widthMM: Double? = nil,
+        heightMM: Double? = nil,
+        depthMM: Double? = nil,
+        weightKG: Double? = nil,
+        powerW: Double? = nil,
+        colorTemperature: Double? = nil,
+        beamAngleMin: Double? = nil,
+        beamAngleMax: Double? = nil,
+        panMax: Double? = nil,
+        tiltMax: Double? = nil
+    ) {
+        self.widthMM = widthMM
+        self.heightMM = heightMM
+        self.depthMM = depthMM
+        self.weightKG = weightKG
+        self.powerW = powerW
+        self.colorTemperature = colorTemperature
+        self.beamAngleMin = beamAngleMin
+        self.beamAngleMax = beamAngleMax
+        self.panMax = panMax
+        self.tiltMax = tiltMax
     }
 }
 
@@ -95,25 +208,88 @@ public struct FixtureMode: Codable, Equatable {
     public var id: String
     public var name: String
     public var channels: [ChannelDef]
+    public var physical: PhysicalData?
 
-    public init(id: String, name: String? = nil, channels: [ChannelDef]) {
+    public init(id: String, name: String? = nil, channels: [ChannelDef], physical: PhysicalData? = nil) {
         self.id = id
         self.name = name ?? id
         self.channels = channels
+        self.physical = physical
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, channels, physical
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        channels = try c.decodeIfPresent([ChannelDef].self, forKey: .channels) ?? []
+        physical = try c.decodeIfPresent(PhysicalData.self, forKey: .physical)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(channels, forKey: .channels)
+        try c.encodeIfPresent(physical, forKey: .physical)
     }
 }
 
 public struct FixtureType: Codable, Equatable {
     public var id: String
     public var name: String
+    /// Product model. `name` stays the label a cue list shows; they are often the same.
+    public var model: String?
     public var manufacturer: String?
     public var modes: [FixtureMode]
+    public var wheels: [FixtureWheel]
+    public var physical: PhysicalData?
 
-    public init(id: String, name: String, manufacturer: String? = nil, modes: [FixtureMode]) {
+    public init(
+        id: String,
+        name: String,
+        manufacturer: String? = nil,
+        modes: [FixtureMode],
+        model: String? = nil,
+        wheels: [FixtureWheel] = [],
+        physical: PhysicalData? = nil
+    ) {
         self.id = id
         self.name = name
+        self.model = model ?? name
         self.manufacturer = manufacturer
         self.modes = modes
+        self.wheels = wheels
+        self.physical = physical
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, model, manufacturer, modes, wheels, physical
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? name
+        manufacturer = try c.decodeIfPresent(String.self, forKey: .manufacturer)
+        modes = try c.decodeIfPresent([FixtureMode].self, forKey: .modes) ?? []
+        wheels = try c.decodeIfPresent([FixtureWheel].self, forKey: .wheels) ?? []
+        physical = try c.decodeIfPresent(PhysicalData.self, forKey: .physical)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(manufacturer, forKey: .manufacturer)
+        try c.encode(modes, forKey: .modes)
+        if !wheels.isEmpty { try c.encode(wheels, forKey: .wheels) }
+        try c.encodeIfPresent(physical, forKey: .physical)
     }
 }
 

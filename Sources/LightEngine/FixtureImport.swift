@@ -2,10 +2,12 @@ import Foundation
 
 /// Importers for fixture personalities.
 ///
-/// Open Fixture Library JSON is the MIT-licensed community format. The parser
-/// covers the common case: `availableChannels`, string channel lists, fine
-/// channel aliases, and a single capability or a list of capabilities. Matrix
-/// `repeatFor` blocks and template channels are not expanded.
+/// Open Fixture Library JSON is the MIT-licensed community format
+/// (https://github.com/OpenLightingProject/open-fixture-library). This file
+/// reads that JSON. It does not include the OFL catalog. The parser covers
+/// `availableChannels`, string channel lists, fine channel aliases, capability
+/// ranges, and the top-level `physical` object. Matrix `repeatFor` blocks and
+/// template channels are not expanded.
 ///
 /// Lightkey does not publish a stable fixture-export schema. `lightkeyTable`
 /// reads a CSV or TSV with a header row so a library can be brought across
@@ -76,7 +78,9 @@ public enum FixtureImport {
             id: typeID.isEmpty ? "fixture" : typeID,
             name: name,
             manufacturer: manufacturer,
-            modes: parsedModes
+            modes: parsedModes,
+            model: name,
+            physical: Self.physical(json["physical"] as? [String: Any])
         )
     }
 
@@ -190,8 +194,59 @@ public enum FixtureImport {
             kind: mapped.kind,
             resolution: .bit8,
             fadeable: fadeable,
-            defaultValue: defaultValue
+            defaultValue: defaultValue,
+            sourceName: name,
+            capabilities: capabilityRanges(body, fallback: primary)
         )
+    }
+
+    private static func capabilityRanges(_ body: [String: Any], fallback: String) -> [CapabilityRange] {
+        if let many = body["capabilities"] as? [[String: Any]] {
+            return many.map { cap in
+                let range = cap["dmxRange"] as? [Any] ?? []
+                let from = intValue(range.first) ?? 0
+                let to = intValue(range.dropFirst().first) ?? 255
+                return CapabilityRange(name: cap["type"] as? String ?? fallback, dmxFrom: from, dmxTo: to)
+            }
+        }
+        if body["capability"] != nil {
+            return [CapabilityRange(name: fallback, dmxFrom: 0, dmxTo: 255)]
+        }
+        return []
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? Double { return Int(value) }
+        if let value = value as? String { return Int(value) }
+        return nil
+    }
+
+    private static func physical(_ body: [String: Any]?) -> PhysicalData? {
+        guard let body else { return nil }
+        let dimensions = body["dimensions"] as? [Any] ?? []
+        let bulb = body["bulb"] as? [String: Any]
+        let lens = body["lens"] as? [String: Any]
+        let data = PhysicalData(
+            widthMM: doubleValue(dimensions.first),
+            heightMM: doubleValue(dimensions.dropFirst().first),
+            depthMM: doubleValue(dimensions.dropFirst(2).first),
+            weightKG: doubleValue(body["weight"]),
+            powerW: doubleValue(body["power"]),
+            colorTemperature: doubleValue(bulb?["colorTemperature"]),
+            beamAngleMin: doubleValue(lens?["degreesMin"]),
+            beamAngleMax: doubleValue(lens?["degreesMax"])
+        )
+        let empty = data.widthMM == nil && data.heightMM == nil && data.depthMM == nil
+            && data.weightKG == nil && data.powerW == nil && data.colorTemperature == nil
+        return empty ? nil : data
+    }
+
+    private static func doubleValue(_ value: Any?) -> Double? {
+        if let value = value as? Double { return value }
+        if let value = value as? Int { return Double(value) }
+        if let value = value as? String { return Double(value) }
+        return nil
     }
 
     private static func capabilityList(_ body: [String: Any]) -> [String] {
