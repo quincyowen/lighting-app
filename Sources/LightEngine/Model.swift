@@ -331,6 +331,86 @@ public struct Preset: Codable, Equatable {
     }
 }
 
+public enum LinkWhen: String, Codable, Equatable, CaseIterable {
+    /// Run the link when the cue or playback is activated.
+    case activate
+    /// Run the link when the cue is left, or the playback is released.
+    case release
+}
+
+public enum LinkVerb: String, Codable, Equatable, CaseIterable {
+    /// Assert the target cue, or turn the target playback on at its current cue.
+    case activate
+    case toggle
+    case release
+    case go
+    case back
+    /// Jump to `cueNumber` (1-based), or to `cueID` when that is set.
+    case goto
+    /// Set the target playback's fader to `level`.
+    case fader
+}
+
+/// One macro step owned by a cue or a playback.
+///
+/// Activating the owner runs `when == .activate` steps. Releasing it runs
+/// `when == .release` steps. A step does not run again if its target is already
+/// in the chain that triggered the owner, so A → B → A stops instead of looping.
+public struct LinkedAction: Codable, Equatable, Identifiable {
+    public var id: String
+    public var when: LinkWhen
+    /// Playback that receives the verb. Optional when `cueID` belongs to exactly one playback.
+    public var playbackID: String?
+    /// Cue to activate, toggle, release, or go to. Nil means the playback as a whole.
+    public var cueID: String?
+    public var verb: LinkVerb
+    /// 1-based. Used by `goto` when `cueID` is nil.
+    public var cueNumber: Int?
+    /// Fader level, 0...1. Used by `fader`.
+    public var level: Double?
+    /// Seconds after the owner fires. Zero runs in the same engine call.
+    public var delay: Double
+
+    public init(
+        id: String,
+        when: LinkWhen = .activate,
+        playbackID: String? = nil,
+        cueID: String? = nil,
+        verb: LinkVerb,
+        cueNumber: Int? = nil,
+        level: Double? = nil,
+        delay: Double = 0
+    ) {
+        self.id = id
+        self.when = when
+        self.playbackID = playbackID
+        self.cueID = cueID
+        self.verb = verb
+        self.cueNumber = cueNumber
+        self.level = level
+        self.delay = delay
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, when, playbackID, cueID, verb, cueNumber, level, delay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let verb = try c.decode(LinkVerb.self, forKey: .verb)
+        let playbackID = try c.decodeIfPresent(String.self, forKey: .playbackID)
+        let cueID = try c.decodeIfPresent(String.self, forKey: .cueID)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "\(verb.rawValue)-\(playbackID ?? cueID ?? "link")"
+        when = try c.decodeIfPresent(LinkWhen.self, forKey: .when) ?? .activate
+        self.playbackID = playbackID
+        self.cueID = cueID
+        self.verb = verb
+        cueNumber = try c.decodeIfPresent(Int.self, forKey: .cueNumber)
+        level = try c.decodeIfPresent(Double.self, forKey: .level)
+        delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0
+    }
+}
+
 public struct Cue: Codable, Equatable {
     public var id: String
     public var name: String
@@ -351,6 +431,8 @@ public struct Cue: Codable, Equatable {
     public var presets: [String]
     public var groupValues: [String: [String: CueCell]]
     public var fixtureValues: [String: [String: CueCell]]
+    /// Macro steps for this cue. They do not run when some other cue on the list is current.
+    public var links: [LinkedAction]
 
     public init(
         id: String,
@@ -366,7 +448,8 @@ public struct Cue: Codable, Equatable {
         blackoutWhileMoving: [String] = [],
         presets: [String] = [],
         groupValues: [String: [String: CueCell]] = [:],
-        fixtureValues: [String: [String: CueCell]] = [:]
+        fixtureValues: [String: [String: CueCell]] = [:],
+        links: [LinkedAction] = []
     ) {
         self.id = id
         self.name = name ?? id
@@ -382,11 +465,12 @@ public struct Cue: Codable, Equatable {
         self.presets = presets
         self.groupValues = groupValues
         self.fixtureValues = fixtureValues
+        self.links = links
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, fadeIn, fadeOut, delay, snapDelay, fullRig, fullRigGroup
-        case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues
+        case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues, links
     }
 
     public init(from decoder: Decoder) throws {
@@ -405,6 +489,7 @@ public struct Cue: Codable, Equatable {
         presets = try c.decodeIfPresent([String].self, forKey: .presets) ?? []
         groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
         fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
+        links = try c.decodeIfPresent([LinkedAction].self, forKey: .links) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -423,6 +508,7 @@ public struct Cue: Codable, Equatable {
         try c.encode(presets, forKey: .presets)
         try c.encode(groupValues, forKey: .groupValues)
         try c.encode(fixtureValues, forKey: .fixtureValues)
+        try c.encode(links, forKey: .links)
     }
 }
 
@@ -460,6 +546,8 @@ public struct Playback: Codable, Equatable {
     public var button: ButtonMode
     /// Nil uses the current cue's fade-out time when the playback is released.
     public var releaseTime: Double?
+    /// Macro steps for the playback itself. They run when it turns on or is released, not on every cue step.
+    public var links: [LinkedAction]
 
     public init(
         id: String,
@@ -475,7 +563,8 @@ public struct Playback: Codable, Equatable {
         fader: Double = 1,
         faderMode: FaderMode = .master,
         button: ButtonMode = .go,
-        releaseTime: Double? = nil
+        releaseTime: Double? = nil,
+        links: [LinkedAction] = []
     ) {
         self.id = id
         self.name = name ?? id
@@ -491,11 +580,12 @@ public struct Playback: Codable, Equatable {
         self.faderMode = faderMode
         self.button = button
         self.releaseTime = releaseTime
+        self.links = links
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, priority, tracking, moveInBlack, activateAtStartup, wrapAround
-        case dimmerHTP, exclusiveGroup, fader, faderMode, button, releaseTime
+        case dimmerHTP, exclusiveGroup, fader, faderMode, button, releaseTime, links
         case cueIDs = "cues"
     }
 
@@ -515,6 +605,7 @@ public struct Playback: Codable, Equatable {
         faderMode = try c.decodeIfPresent(FaderMode.self, forKey: .faderMode) ?? .master
         button = try c.decodeIfPresent(ButtonMode.self, forKey: .button) ?? .go
         releaseTime = try c.decodeIfPresent(Double.self, forKey: .releaseTime)
+        links = try c.decodeIfPresent([LinkedAction].self, forKey: .links) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -533,6 +624,7 @@ public struct Playback: Codable, Equatable {
         try c.encode(faderMode, forKey: .faderMode)
         try c.encode(button, forKey: .button)
         try c.encodeIfPresent(releaseTime, forKey: .releaseTime)
+        try c.encode(links, forKey: .links)
     }
 }
 

@@ -73,6 +73,7 @@ public final class Engine {
     private var lastOwners: [FixtureAttribute: String] = [:]
     private var finalLevels: [FixtureAttribute: Double] = [:]
     private var hasRendered = false
+    private var pendingLinks: [PendingLink] = []
     /// Owner id for programmer values. The stage view draws this as its own outline.
     public static let programmerOwnerID = "@programmer"
     /// Owner id for parked attributes.
@@ -108,32 +109,28 @@ public final class Engine {
     }
 
     public func tick() {
+        fireDueLinks()
         render()
     }
 
     // MARK: Playback
 
     public func go(_ id: String) throws {
-        let playback = try requirePlayback(id)
-        guard let next = goIndex(playback, runtimes[id]!) else { return }
-        try beginCue(playback, index: next, instant: false)
+        try go(id, chain: [])
     }
 
     public func back(_ id: String) throws {
-        let playback = try requirePlayback(id)
-        let runtime = runtimes[id]!
-        let destination = max(0, (runtime.cueIndex ?? 0) - (runtime.cueIndex == nil ? 0 : 1))
-        guard playback.cueIDs.indices.contains(destination) else { return }
-        try beginCue(playback, index: destination, instant: false)
+        try back(id, chain: [])
     }
 
     /// Cue numbers are 1-based, the way they are on a console.
-    public func goto(_ id: String, cue number: Int) throws {
+    /// Pass `links: false` when restoring a cue that is already running, so its macros do not fire again.
+    public func goto(_ id: String, cue number: Int, links: Bool = true) throws {
         let playback = try requirePlayback(id)
         guard number >= 1, number <= playback.cueIDs.count else {
             throw LightError("Playback \(id) has no cue \(number)")
         }
-        try beginCue(playback, index: number - 1, instant: false)
+        try beginCue(playback, index: number - 1, instant: false, links: links)
     }
 
     public func release(_ id: String) throws {
@@ -149,14 +146,8 @@ public final class Engine {
     }
 
     public func toggle(_ id: String) throws {
-        let playback = try requirePlayback(id)
-        let runtime = runtimes[id]!
-        if runtime.active && !runtime.releasing {
-            beginRelease(id)
-            render()
-        } else {
-            try beginCue(playback, index: runtime.cueIndex ?? 0, instant: false)
-        }
+        try toggle(id, chain: [], cueIndex: nil)
+        render()
     }
 
     public func flash(_ id: String, down: Bool) throws {
@@ -531,11 +522,26 @@ public final class Engine {
 
     // MARK: Cue changes
 
-    private func beginCue(_ playback: Playback, index cueIndex: Int, instant: Bool) throws {
+    private func beginCue(
+        _ playback: Playback,
+        index cueIndex: Int,
+        instant: Bool = false,
+        chain: Set<LinkVisit> = [],
+        links: Bool = true
+    ) throws {
         guard let runtime = runtimes[playback.id] else { return }
+        guard playback.cueIDs.indices.contains(cueIndex) else {
+            throw LightError("Playback \(playback.id) has no cue \(cueIndex + 1)")
+        }
+        let cueID = playback.cueIDs[cueIndex]
+        let cueKey = LinkVisit.cue(playback: playback.id, cue: cueID)
+        if links && (chain.contains(cueKey) || chain.count > 64) { return }
+        var chain = chain
+        if links { chain.insert(cueKey) }
+
         if let group = playback.exclusiveGroup {
             for other in show.playbacks where other.id != playback.id && other.exclusiveGroup == group {
-                beginRelease(other.id)
+                beginRelease(other.id, chain: chain, links: links)
             }
         }
         if hasRendered {
@@ -544,6 +550,9 @@ public final class Engine {
         let previous = assertedKeys(playback, runtime)
         let others = claims(except: playback.id)
         let fromLevels = fromLevels(for: playback, runtime: runtime)
+        let previousCueID: String? = runtime.cueIndex.flatMap { index in
+            playback.cueIDs.indices.contains(index) ? playback.cueIDs[index] : nil
+        }
         let becomingActive = !(runtime.active && !runtime.releasing)
         if becomingActive {
             nextSerial += 1
@@ -584,11 +593,33 @@ public final class Engine {
         runtime.programs = programs
         runtime.cueIndex = cueIndex
         runtime.cueStartedAt = time
+        if links {
+            if let previousCueID, previousCueID != cueID {
+                fireCueLinks(previousCueID, when: .release, chain: chain)
+            }
+            if becomingActive {
+                let playbackKey = LinkVisit.playback(playback.id)
+                if !chain.contains(playbackKey) {
+                    var playbackChain = chain
+                    playbackChain.insert(playbackKey)
+                    firePlaybackLinks(playback, when: .activate, chain: playbackChain)
+                    chain = playbackChain
+                }
+            }
+            fireCueLinks(cueID, when: .activate, chain: chain)
+        }
         render()
     }
 
-    private func beginRelease(_ id: String, duration: Double? = nil) {
+    private func beginRelease(_ id: String, duration: Double? = nil, chain: Set<LinkVisit> = [], links: Bool = true) {
+        let playbackKey = LinkVisit.playback(id)
+        if links && (chain.contains(playbackKey) || chain.count > 64) { return }
+        var chain = chain
+        if links { chain.insert(playbackKey) }
         guard let playback = index.playbacks[id], let runtime = runtimes[id], runtime.active else { return }
+        let cueID: String? = runtime.cueIndex.flatMap { index in
+            playback.cueIDs.indices.contains(index) ? playback.cueIDs[index] : nil
+        }
         let values = contributedValues(playback, runtime)
         let cueFade: Double
         if let cueIndex = runtime.cueIndex,
@@ -610,6 +641,44 @@ public final class Engine {
             runtime.active = false
             runtime.frozen = nil
             runtime.releaseProgress = 1
+        }
+        guard links else { return }
+        if let cueID {
+            let cueKey = LinkVisit.cue(playback: id, cue: cueID)
+            if !chain.contains(cueKey) {
+                var cueChain = chain
+                cueChain.insert(cueKey)
+                fireCueLinks(cueID, when: .release, chain: cueChain)
+                chain = cueChain
+            }
+        }
+        firePlaybackLinks(playback, when: .release, chain: chain)
+    }
+
+    private func go(_ id: String, chain: Set<LinkVisit>) throws {
+        let playback = try requirePlayback(id)
+        guard let next = goIndex(playback, runtimes[id]!) else { return }
+        try beginCue(playback, index: next, chain: chain)
+    }
+
+    private func back(_ id: String, chain: Set<LinkVisit>) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        let destination = max(0, (runtime.cueIndex ?? 0) - (runtime.cueIndex == nil ? 0 : 1))
+        guard playback.cueIDs.indices.contains(destination) else { return }
+        try beginCue(playback, index: destination, chain: chain)
+    }
+
+    private func toggle(_ id: String, chain: Set<LinkVisit>, cueIndex: Int?) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        let onThis = runtime.active && !runtime.releasing && (cueIndex == nil || runtime.cueIndex == cueIndex)
+        if onThis {
+            beginRelease(id, chain: chain)
+        } else if let cueIndex, playback.cueIDs.indices.contains(cueIndex) {
+            try beginCue(playback, index: cueIndex, chain: chain)
+        } else {
+            try beginCue(playback, index: runtime.cueIndex ?? 0, chain: chain)
         }
     }
 
@@ -776,6 +845,90 @@ public final class Engine {
     private func format(_ value: Double) -> String {
         String(format: "%.2f", value)
     }
+
+    // MARK: Links
+
+    private func fireDueLinks() {
+        guard !pendingLinks.isEmpty else { return }
+        let due = pendingLinks.filter { $0.due <= time + 0.000_000_001 }.sorted { $0.due < $1.due }
+        pendingLinks.removeAll { $0.due <= time + 0.000_000_001 }
+        for item in due {
+            performLink(item.action, chain: item.chain)
+        }
+    }
+
+    private func fireCueLinks(_ cueID: String, when: LinkWhen, chain: Set<LinkVisit>) {
+        guard let cue = index.cues[cueID] else { return }
+        schedule(cue.links, when: when, chain: chain)
+    }
+
+    private func firePlaybackLinks(_ playback: Playback, when: LinkWhen, chain: Set<LinkVisit>) {
+        schedule(playback.links, when: when, chain: chain)
+    }
+
+    private func schedule(_ links: [LinkedAction], when: LinkWhen, chain: Set<LinkVisit>) {
+        guard chain.count <= 64 else { return }
+        for action in links where action.when == when {
+            if action.delay > 0.000_001 {
+                pendingLinks.append(PendingLink(due: time + action.delay, action: action, chain: chain))
+            } else {
+                performLink(action, chain: chain)
+            }
+        }
+    }
+
+    private func performLink(_ action: LinkedAction, chain: Set<LinkVisit>) {
+        guard let target = resolveLink(action) else { return }
+        switch action.verb {
+        case .activate:
+            let index = target.cueIndex ?? (runtimes[target.playback.id]?.cueIndex ?? 0)
+            guard target.playback.cueIDs.indices.contains(index) else { return }
+            try? beginCue(target.playback, index: index, chain: chain)
+        case .toggle:
+            try? toggle(target.playback.id, chain: chain, cueIndex: target.cueIndex)
+        case .release:
+            beginRelease(target.playback.id, chain: chain)
+        case .go:
+            try? go(target.playback.id, chain: chain)
+        case .back:
+            try? back(target.playback.id, chain: chain)
+        case .goto:
+            let number = action.cueNumber ?? target.cueIndex.map { $0 + 1 }
+            guard let number, number >= 1, number <= target.playback.cueIDs.count else { return }
+            try? beginCue(target.playback, index: number - 1, chain: chain)
+        case .fader:
+            guard let level = action.level else { return }
+            runtimes[target.playback.id]?.fader = clamp01(level)
+        }
+    }
+
+    private func resolveLink(_ action: LinkedAction) -> (playback: Playback, cueIndex: Int?)? {
+        if let cueID = action.cueID {
+            if let playbackID = action.playbackID,
+               let playback = index.playbacks[playbackID],
+               let cueIndex = playback.cueIDs.firstIndex(of: cueID) {
+                return (playback, cueIndex)
+            }
+            let owners = show.playbacks.filter { $0.cueIDs.contains(cueID) }
+            guard owners.count == 1, let playback = owners.first, let cueIndex = playback.cueIDs.firstIndex(of: cueID) else {
+                return nil
+            }
+            return (playback, cueIndex)
+        }
+        guard let playbackID = action.playbackID, let playback = index.playbacks[playbackID] else { return nil }
+        return (playback, nil)
+    }
+}
+
+private struct PendingLink {
+    var due: Double
+    var action: LinkedAction
+    var chain: Set<LinkVisit>
+}
+
+private enum LinkVisit: Hashable {
+    case cue(playback: String, cue: String)
+    case playback(String)
 }
 
 final class PlaybackRuntime {

@@ -12,7 +12,7 @@ swift run lightctl run Samples/sample-show.json --protocol artnet --ip 10.0.0.50
 swift run lightctl run Samples/sample-show.json --protocol sacn --multicast
 ```
 
-`swift test` runs 35 tests covering priority stacking, tracking, fades, move in black, ownership readback, and the Art-Net and sACN packet layouts.
+`swift test` runs 42 tests covering priority stacking, tracking, fades, move in black, ownership readback, linked cues, and the Art-Net and sACN packet layouts.
 
 ## Architecture
 
@@ -64,6 +64,8 @@ Cue flags:
 - **blackout while moving** — a list of fixtures that should dim out, move, then fade back up.
 
 Playbacks default to **tracking off** (each cue is only what it stores) and **move in black on**.
+
+A cue or a playback can carry `links`. Each link is a verb (`activate`, `toggle`, `release`, `go`, `back`, `goto`, `fader`), a target playback and optional cue, a delay in seconds, and `when` of `activate` or `release`. Activating A runs A's activate links. Activating B does not run A's links. The engine remembers the chain that started the step and will not enter a cue or playback that is already in that chain, so A → B → A runs once and stops. Delayed links wait until `tick()` reaches their due time.
 
 ### Bringing fixtures in
 

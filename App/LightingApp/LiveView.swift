@@ -78,9 +78,23 @@ struct LiveView: View {
                 .font(.callout)
                 .lineLimit(1)
                 .foregroundStyle(ConsoleTheme.secondary)
-            Text(active ? "ON" : playback.button.rawValue.uppercased())
-                .font(.caption.weight(.heavy))
-                .foregroundStyle(active ? Color.black : ConsoleTheme.secondary)
+            HStack {
+                Text(active ? "ON" : playback.button.rawValue.uppercased())
+                    .font(.caption.weight(.heavy))
+                    .foregroundStyle(active ? Color.black : ConsoleTheme.secondary)
+                Spacer()
+                if linkCount(playback) > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "link")
+                        Text("\(linkCount(playback))")
+                    }
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.black.opacity(active ? 0.18 : 0.28)))
+                    .accessibilityIdentifier("links-\(playback.id)")
+                }
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
@@ -97,6 +111,13 @@ struct LiveView: View {
         .accessibilityLabel(playback.name)
         .accessibilityIdentifier("playback-\(playback.id)")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func linkCount(_ playback: Playback) -> Int {
+        let cueLinks = playback.cueIDs.reduce(0) { count, cueID in
+            count + (session.show.cues.first { $0.id == cueID }?.links.count ?? 0)
+        }
+        return playback.links.count + cueLinks
     }
 
     private func press(_ id: String) -> some Gesture {

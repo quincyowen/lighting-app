@@ -188,7 +188,7 @@ final class EngineHost {
             for playback in snapshot.playbacks {
                 try? engine.setFader(playback.id, playback.fader)
                 if playback.active && !playback.releasing, let number = playback.cueNumber {
-                    try? engine.goto(playback.id, cue: number)
+                    try? engine.goto(playback.id, cue: number, links: false)
                 }
             }
         }

@@ -628,6 +628,11 @@ struct CueEditor: View {
                                         .foregroundStyle(ConsoleTheme.secondary)
                                     Text(cue?.name ?? cueID).lineLimit(1)
                                     Spacer()
+                                    if cue?.links.isEmpty == false {
+                                        Image(systemName: "link")
+                                            .font(.caption2)
+                                            .foregroundStyle(ConsoleTheme.secondary)
+                                    }
                                 }
                                 .padding(6)
                                 .background(RoundedRectangle(cornerRadius: 6).fill(session.selectedCueID == cueID ? ConsoleTheme.raised : Color.clear))
@@ -672,6 +677,9 @@ struct CueEditor: View {
                         Toggle("Up on launch", isOn: playbackBool(playback.id, \.activateAtStartup)).toggleStyle(.checkbox)
                         TextField("Exclusive group", text: exclusiveGroup(playback.id))
                             .frame(maxWidth: 180)
+                    }
+                    LinkEditor(links: playback.links) { links in
+                        session.updatePlayback(playback.id) { $0.links = links }
                     }
                     if let cue = session.show.cues.first(where: { $0.id == session.selectedCueID }) {
                         Divider().overlay(ConsoleTheme.line)
@@ -727,6 +735,9 @@ struct CueEditor: View {
                 session.learn(action: .go, playback: session.selectedPlaybackID)
             }
             .buttonStyle(ConsoleChipStyle(selected: false))
+            LinkEditor(links: cue.links) { links in
+                session.updateCue(cue.id) { $0.links = links }
+            }
         }
     }
 
@@ -928,6 +939,169 @@ struct OutputPane: View {
                 draft.storm10.removeAll { $0.universe == universe }
                 draft.storm10.append(StormPortMap(universe: universe, port: newValue))
                 draft.storm10.sort { $0.universe < $1.universe }
+            }
+        )
+    }
+}
+
+struct LinkEditor: View {
+    @EnvironmentObject private var session: ShowSession
+    var links: [LinkedAction]
+    var onChange: ([LinkedAction]) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Links", systemImage: "link")
+                    .font(.caption.weight(.bold))
+                Spacer()
+                Button("Add") { onChange(links + [fresh()]) }
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+            }
+            Text("Runs with this cue or playback. The target does not run them back.")
+                .font(.caption2)
+                .foregroundStyle(ConsoleTheme.secondary)
+            ForEach(links) { link in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Picker("When", selection: binding(link.id, \.when)) {
+                            Text("On").tag(LinkWhen.activate)
+                            Text("Off").tag(LinkWhen.release)
+                        }
+                        .frame(width: 90)
+                        Picker("Do", selection: binding(link.id, \.verb)) {
+                            ForEach(LinkVerb.allCases, id: \.self) { verb in
+                                Text(verb.rawValue).tag(verb)
+                            }
+                        }
+                        .frame(width: 120)
+                        Picker("Playback", selection: playbackBinding(link.id)) {
+                            Text("Choose").tag("")
+                            ForEach(session.show.playbacks, id: \.id) { playback in
+                                Text(playback.name).tag(playback.id)
+                            }
+                        }
+                        Button("Remove") { onChange(links.filter { $0.id != link.id }) }
+                            .buttonStyle(ConsoleChipStyle(selected: false))
+                    }
+                    HStack {
+                        if let playbackID = link.playbackID, !playbackID.isEmpty {
+                            Picker("Cue", selection: cueBinding(link.id, playbackID)) {
+                                Text("Whole playback").tag("")
+                                ForEach(cues(on: playbackID), id: \.id) { cue in
+                                    Text(cue.name).tag(cue.id)
+                                }
+                            }
+                            .frame(maxWidth: 220)
+                        }
+                        if link.verb == .goto && link.cueID == nil {
+                            Stepper("Cue \(link.cueNumber ?? 1)", value: cueNumberBinding(link.id), in: 1...64)
+                        }
+                        if link.verb == .fader {
+                            Text("Level")
+                                .font(.caption2)
+                                .foregroundStyle(ConsoleTheme.secondary)
+                            TextField("Level", value: levelBinding(link.id), format: .number)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 64)
+                        }
+                        Text("Delay")
+                            .font(.caption2)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                        TextField("Delay", value: binding(link.id, \.delay), format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 64)
+                        Text("s")
+                            .font(.caption2)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                    }
+                }
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.03)))
+            }
+        }
+    }
+
+    private func fresh() -> LinkedAction {
+        let playbackID = session.selectedPlaybackID ?? session.show.playbacks.first?.id
+        return LinkedAction(id: "link-\(UUID().uuidString.prefix(8))", playbackID: playbackID, verb: .activate)
+    }
+
+    private func cues(on playbackID: String) -> [Cue] {
+        let ids = session.show.playbacks.first { $0.id == playbackID }?.cueIDs ?? []
+        return ids.compactMap { id in session.show.cues.first { $0.id == id } }
+    }
+
+    private func binding<T>(_ id: String, _ key: WritableKeyPath<LinkedAction, T>) -> Binding<T> where T: Equatable {
+        Binding(
+            get: { links.first { $0.id == id }![keyPath: key] },
+            set: { value in
+                onChange(links.map { link in
+                    guard link.id == id else { return link }
+                    var copy = link
+                    copy[keyPath: key] = value
+                    return copy
+                })
+            }
+        )
+    }
+
+    private func playbackBinding(_ id: String) -> Binding<String> {
+        Binding(
+            get: { links.first { $0.id == id }?.playbackID ?? "" },
+            set: { value in
+                onChange(links.map { link in
+                    guard link.id == id else { return link }
+                    var copy = link
+                    copy.playbackID = value.isEmpty ? nil : value
+                    if let cueID = copy.cueID, session.show.playbacks.first(where: { $0.id == value })?.cueIDs.contains(cueID) != true {
+                        copy.cueID = nil
+                    }
+                    return copy
+                })
+            }
+        )
+    }
+
+    private func cueBinding(_ id: String, _ playbackID: String) -> Binding<String> {
+        Binding(
+            get: { links.first { $0.id == id }?.cueID ?? "" },
+            set: { value in
+                onChange(links.map { link in
+                    guard link.id == id else { return link }
+                    var copy = link
+                    copy.playbackID = playbackID
+                    copy.cueID = value.isEmpty ? nil : value
+                    return copy
+                })
+            }
+        )
+    }
+
+    private func cueNumberBinding(_ id: String) -> Binding<Int> {
+        Binding(
+            get: { links.first { $0.id == id }?.cueNumber ?? 1 },
+            set: { value in
+                onChange(links.map { link in
+                    guard link.id == id else { return link }
+                    var copy = link
+                    copy.cueNumber = value
+                    return copy
+                })
+            }
+        )
+    }
+
+    private func levelBinding(_ id: String) -> Binding<Double> {
+        Binding(
+            get: { links.first { $0.id == id }?.level ?? 1 },
+            set: { value in
+                onChange(links.map { link in
+                    guard link.id == id else { return link }
+                    var copy = link
+                    copy.level = min(1, max(0, value))
+                    return copy
+                })
             }
         )
     }

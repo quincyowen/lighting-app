@@ -127,6 +127,7 @@ final class ShowIndex {
                 slots: built,
                 label: "Cue \(cue.id)"
             )
+            try Self.checkLinks(cue.links, cues: cues, playbacks: playbacks, label: "Cue \(cue.id)")
         }
         for playback in show.playbacks {
             if playback.priority >= 1_000_000 {
@@ -138,6 +139,7 @@ final class ShowIndex {
             for cueID in playback.cueIDs where cues[cueID] == nil {
                 throw LightError("Playback \(playback.id) references unknown cue \(cueID)")
             }
+            try Self.checkLinks(playback.links, cues: cues, playbacks: playbacks, label: "Playback \(playback.id)")
         }
         var pageIDs: Set<Int> = []
         for page in show.pages {
@@ -218,6 +220,58 @@ final class ShowIndex {
                 if slots[key] == nil {
                     throw LightError("\(label) sets \(fixtureID).\(attribute), which that fixture does not have")
                 }
+            }
+        }
+    }
+
+    private static func checkLinks(
+        _ links: [LinkedAction],
+        cues: [String: Cue],
+        playbacks: [String: Playback],
+        label: String
+    ) throws {
+        for link in links {
+            if link.delay < 0 {
+                throw LightError("\(label) link \(link.id) has a negative delay")
+            }
+            if link.playbackID == nil && link.cueID == nil {
+                throw LightError("\(label) link \(link.id) needs a playback or a cue")
+            }
+            if let playbackID = link.playbackID, playbacks[playbackID] == nil {
+                throw LightError("\(label) link \(link.id) references unknown playback \(playbackID)")
+            }
+            if let cueID = link.cueID {
+                guard cues[cueID] != nil else {
+                    throw LightError("\(label) link \(link.id) references unknown cue \(cueID)")
+                }
+                if let playbackID = link.playbackID {
+                    guard playbacks[playbackID]?.cueIDs.contains(cueID) == true else {
+                        throw LightError("\(label) link \(link.id) cue \(cueID) is not on playback \(playbackID)")
+                    }
+                } else {
+                    let owners = playbacks.values.filter { $0.cueIDs.contains(cueID) }
+                    if owners.count != 1 {
+                        throw LightError("\(label) link \(link.id) cue \(cueID) needs one playback")
+                    }
+                }
+            }
+            switch link.verb {
+            case .goto:
+                if link.cueNumber == nil && link.cueID == nil {
+                    throw LightError("\(label) link \(link.id) goto needs a cue")
+                }
+                if let number = link.cueNumber, number < 1 {
+                    throw LightError("\(label) link \(link.id) goto cue \(number) is not 1-based")
+                }
+                if let playbackID = link.playbackID, let number = link.cueNumber, let playback = playbacks[playbackID], number > playback.cueIDs.count {
+                    throw LightError("\(label) link \(link.id) goto \(number) is past the end of \(playbackID)")
+                }
+            case .fader:
+                guard let level = link.level, level >= 0, level <= 1 else {
+                    throw LightError("\(label) link \(link.id) fader needs a level from 0 to 1")
+                }
+            case .go, .back, .activate, .toggle, .release:
+                break
             }
         }
     }
