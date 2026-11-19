@@ -1,0 +1,8 @@
+# Lightkey-style fixture table. Columns are the subset lightctl import-lightkey understands.
+fixture	mode	channel	attribute	kind	fade	default	resolution
+House Dimmer	1ch	1	dimmer	intensity	fade	0	8
+LED Par	rgbw	1	dimmer	intensity	fade	0	8
+LED Par	rgbw	2	red	color	fade	0	8
+LED Par	rgbw	3	green	color	fade	0	8
+LED Par	rgbw	4	blue	color	fade	0	8
+LED Par	rgbw	5	white	color	fade	0	8

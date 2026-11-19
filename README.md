@@ -1,3 +1,211 @@
-# New repo
+# LightEngine
 
-This repo was created by a Cursor cloud agent.
+Headless lighting control engine for a venue console. It is the core that a future macOS app can put a Design view and a Live view on top of. The engine itself has no church-specific concepts: fixtures, groups, cues, and playbacks work the same in any room.
+
+This package builds and tests on Linux and macOS. It has no GPL dependencies. Output is Art-Net 4 and sACN (ANSI E1.31), aimed at network-to-DMX nodes such as an ENTTEC Storm10 (10 universes, Art-Net or sACN). A loopback output is included so tests never touch the network.
+
+```bash
+swift build
+swift test
+swift run lightctl dump Samples/sample-show.json
+swift run lightctl run Samples/sample-show.json --protocol artnet --ip 10.0.0.50
+swift run lightctl run Samples/sample-show.json --protocol sacn --multicast
+```
+
+`swift test` runs 32 tests covering priority stacking, tracking, fades, move in black, and the Art-Net and sACN packet layouts.
+
+## Architecture
+
+```
+show JSON  ->  ShowIndex (patch, validation)
+                    |
+                    v
+cue GO  ->  CueCompiler (tracking, timing, move in black)
+                    |
+                    v
+playbacks  ->  Merger (priority, HTP dimmers, release fades)
+                    |
+                    v
+effects  ->  safety (park, grand master, blackout)
+                    |
+                    v
+DMX buffers  ->  Art-Net / sACN / loopback     and a state snapshot
+```
+
+The host owns the clock. Call `Engine.tick()` about 44 times a second (the DMX frame rate). Tests set `engine.time` and call `tick()` or a transport method, so fades are deterministic. The `lightctl` CLI is that host for a terminal.
+
+Pages are only a view. Changing the page does not stop playbacks.
+
+## Data model
+
+Values inside the engine are normalized **0...1**. DMX scaling happens at the output: 8-bit channels use 0...255, 16-bit channels use a coarse/fine pair and 0...65535.
+
+| Thing | What it is |
+| --- | --- |
+| Fixture type | A personality: one or more modes, each a list of channels. |
+| Channel | Attribute name, kind, 8- or 16-bit, fade or snap, default. |
+| Fixture | A type and mode patched at a universe and a 1-based address. |
+| Group | A named set of fixtures. Cues can store one value for the whole group. |
+| Preset | A named block of values a cue can reference. Cue values win over the preset. |
+| Cue | The values it actually stores, plus timing. It does not have to mention every fixture. |
+| Playback | One cue, or a list, with a priority, a fader, and a button mode. |
+| Page | Which playbacks a screen shows. Not part of the output math. |
+
+Attribute kinds are `intensity`, `color`, `position`, `beam`, `gobo`, `control`, and `other`. Only `intensity` is scaled by the grand master, forced off by blackout, and used for the "is this fixture dark?" check. Give every fixture a dimmer channel if the master and blackout should affect it. Color channels are the mix, not the master.
+
+A cue cell is a number, the string `"release"`, or an object with `value` plus optional `fade`, `downFade`, and `delay`.
+
+Cue flags:
+
+- **full rig** — start from fixture defaults for everything in scope (the whole patch, or one group), then apply the stored values. This is how a baseline look owns the rig.
+- **cue only** — the cue's values are live while it is current and do not track into later cues.
+- **release** — drop that attribute from the playback so whatever is underneath shows through.
+- **don't pre-position** — this cue opts out of move in black.
+- **blackout while moving** — a list of fixtures that should dim out, move, then fade back up.
+
+Playbacks default to **tracking off** (each cue is only what it stores) and **move in black on**.
+
+### Bringing fixtures in
+
+`FixtureImport.openFixtureLibrary` reads [Open Fixture Library](https://open-fixture-library.org) JSON (MIT). It understands `availableChannels`, mode channel lists, `null` gaps, and fine-channel aliases (those become 16-bit). Matrix `repeatFor` blocks are not expanded.
+
+`FixtureImport.lightkeyTable` reads a CSV or TSV. Lightkey does not publish a stable fixture-export schema, so this is a documented subset:
+
+```text
+fixture    mode    channel    attribute    kind    fade    default    resolution
+LED Par    rgbw    1          dimmer       intensity fade  0          8
+```
+
+`lightctl import-ofl` and `lightctl import-lightkey` print the resulting fixture type as JSON you can paste into a show.
+
+## Priority rules
+
+For each fixture attribute, the engine picks one winner. Higher in this list always beats lower.
+
+1. **Safety.** Park replaces the value. Then the grand master scales intensity, and blackout forces intensity to 0. Parked lights still go out when blackout is on.
+2. **Programmer**, when it is enabled. Blind values (programmer off) do nothing. This is the live edit buffer a Design view will use later.
+3. **Active playbacks.** Higher priority number wins. The same priority goes to whichever playback was activated most recently. A playback only competes for attributes its current cue actually defines (tracking can keep earlier ones — see below).
+4. **Fixture default**, from the mode.
+
+**Dimmer HTP** is optional per playback. For intensity only, that playback competes by level: a higher dimmer wins even against a higher-priority playback. Color and position stay latest-takes-precedence. Non-HTP dimmers still use priority.
+
+**Release** does not snap back to the fixture default. The playback fades from its current level to whatever the new winner underneath is, using the cue's fade-out time (or the playback's `releaseTime`). Other playbacks are left alone.
+
+**Fader, master mode.** Timed fades run on GO. The fader scales intensity only. Snap attributes are not scaled.
+
+**Fader, manual mode.** The fader is the crossfade from the previous level to the cue. Fadeable attributes follow the fader. Snap attributes switch at 50%.
+
+**Buttons.** `go` advances the list. `toggle` turns the playback on or off. `flash` is instant full level while held. `temp` runs the cue while held and releases with the fade-out when let go. Playbacks in the same `exclusiveGroup` are radio buttons: starting one releases the others.
+
+**Programmer priority** is fixed above any playback. Playback priorities must be below 1,000,000.
+
+Relative effects (sine, square, ramp) are added after the winner and before safety, so blackout still wins.
+
+## Timing
+
+Every cue has:
+
+- `delay` — hold before the fade
+- `fadeIn` — fade up, and any non-intensity move
+- `fadeOut` — separate time for an intensity channel that is going down
+- `snapDelay` — when a snap attribute jumps
+
+A per-attribute `fade`, `downFade`, or `delay` overrides the cue for that one cell. Fades start from the current output (the level the audience sees, before the grand master), not from a stored default.
+
+Tracking **off** (the default): the playback asserts exactly the cue. Attributes it was asserting that the new cue does not store are released.
+
+Tracking **on**: walking the list keeps earlier values until a later cue changes them. A cue-only cue does not stick. A full-rig cue replaces the tracked state for its scope with defaults plus its stored values. GOTO rebuilds tracking from the top of the list through that cue.
+
+GO on a fresh playback starts at cue 1. GO after that advances. At the end of the list, GO does nothing unless wrap-around is on (a one-cue playback restarts). After a full release, GO continues at the next cue, or restarts if you released the last one. BACK steps one cue. Cue numbers on GOTO are 1-based.
+
+## Move in black
+
+Per playback, on by default. Show-wide timing lives in settings: delay 1 second, fade 3 seconds, darkness threshold 0.02.
+
+When a cue will bring a fixture's intensity up, and that fixture's **actual output** (every playback, after the grand master and blackout) is dark:
+
+- Non-intensity attributes that this cue changes, and that this playback is allowed to take, move first (snap attributes jump, fadeable ones use the MIB fade).
+- Intensity stays dark until that move has finished, then fades up with the cue's fade-in.
+
+It will not pre-position an attribute a higher-priority playback, the programmer, or a park currently owns. A lower-priority playback, such as a full-rig baseline sitting under the cue list, does not block it: the fixture is dark, so the move is not visible, and this playback is about to own the attribute anyway. Checking the merged output, rather than the playback's own dimmer, is what stops the engine from moving a light another playback is actually showing.
+
+Two opt-outs: a cue can say `dontPrePosition`, and a fixture can say `neverMoveInBlack`.
+
+**Blackout while moving** is separate. It is for a fixture that is already up and has no "blackout during movement" mode channel. Mark the fixture on the cue. The engine dims it out (fade-out time), moves while dark (fade-in time), then fades intensity back up. A fixture that does have that mode channel just stores it like any other attribute; the sample moving head has `blackoutMode` for that.
+
+## Output
+
+Universes in the show are **1-based**, matching sACN.
+
+| Protocol | Where it goes |
+| --- | --- |
+| Art-Net 4 | UDP 6454, unicast `ArtDmx`, protocol version 14. Port-address = show universe + `artNetUniverseOffset` (default -1, so show universe 1 is Art-Net 0). `ArtPoll` discovery is `lightctl discover`. |
+| sACN | UDP 5568, unicast or multicast `239.255.(universe>>8).(universe & 0xFF)`. The packet priority field (0...200, default 100) is the source priority nodes use. It is not the playback priority. |
+| Loopback | Keeps the last frame in memory. |
+
+Both encoders are checked against the spec in tests: Art-Net opcode, version, little-endian port-address, and length; sACN root/framing/DMP flags and lengths (`0x726E`, `0x7258`, `0x720B`), priority at byte 108, universe at byte 113, start code at byte 125, 638 bytes for a full universe.
+
+On a Storm10, map each port to the same sACN universe number as the show, or to the Art-Net port-address after the offset. Ten ports is ten universes.
+
+## Triggers and feedback
+
+The engine does not open CoreMIDI (that is Apple-only and belongs in the macOS app). It accepts notes that something else already decoded:
+
+- `handleMIDI(channel:note:velocity:noteOn:)` — channel is 1...16
+- `learnMIDI` — the next note-on is stored and not fired
+- `handleOSC` — a small OSC 1.0 codec (`i`, `f`, `s`, `T`/`F`, and bundles)
+
+OSC addresses:
+
+```text
+/light/playback/<id>/go
+/light/playback/<id>/back
+/light/playback/<id>/release
+/light/playback/<id>/toggle
+/light/playback/<id>/goto          int, 1-based
+/light/playback/<id>/fader         float
+/light/playback/<id>/flash         int or bool
+/light/playback/<id>/temp
+/light/go                          string cue name
+/light/cue/<name>/go               name may contain slashes
+/light/blackout
+/light/master
+/light/page
+```
+
+Cue-by-name matches a cue name or id exactly, so `song-3/chorus` is one cue name. `playback/cue` works when the cue name itself does not match the whole string.
+
+`StateStream` publishes a snapshot every tick: master, blackout, page, and each playback's active flag, cue, fader, and fade progress. `feedbackOSC()` turns that into `/light/feedback/...` messages for a control surface.
+
+The sample show binds MIDI note 60 on channel 1 to GO on the overlay playback.
+
+## CLI
+
+```text
+lightctl dump <show.json>
+lightctl run <show.json> --protocol artnet --ip 10.0.0.50
+lightctl run <show.json> --protocol sacn --ip 10.0.0.50
+lightctl run <show.json> --protocol sacn --multicast
+lightctl run <show.json> --protocol loopback --seconds 2 --commands "go overlay; sleep 3; release overlay"
+lightctl discover --seconds 3
+lightctl import-ofl fixture.json
+lightctl import-lightkey fixture.tsv
+```
+
+While `run` is going, type `go`, `back`, `goto`, `release`, `fader`, `flash`, `temp`, `toggle`, `blackout`, `master`, `cue`, `programmer`, `park`, `show`, or `quit`.
+
+`Samples/sample-show.json` is a generic room: three front-wash pars, two house dimmers, two moving heads.
+
+- **Baseline** (priority 10) comes up on launch as a full-rig house look. Move in black is off, because this look should be on immediately.
+- **Front Overlay** (priority 50) is only the front wash, cue name `song-3/chorus`, 3 second fade. Releasing it fades back to the house look. The movers and house dimmers stay where baseline put them.
+- **Movers** (priority 30) is a two-cue list with move in black on.
+
+## What's next
+
+The engine is the piece this task asked for. Around it, later:
+
+- A native macOS SwiftUI app with a Design view (patch, programmer, store) and a Live view (pages, faders, GO). The engine API is already pull-based so the UI can tick it.
+- CoreMIDI in that app, feeding `handleMIDI`. OSC can stay on the BSD sockets in this package.
+- An MCP server that exposes GO, fader, and the state snapshot as tools.
+- A Bitfocus Companion module and a Stream Deck plugin, both TypeScript, talking to the OSC surface above.
+- Richer effects (per-fixture phase, size, and attribute selection stored in cues) and a real Lightkey fixture-library importer once an export sample is in hand.

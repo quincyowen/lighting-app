@@ -1,0 +1,224 @@
+import Foundation
+
+struct Slot {
+    var key: FixtureAttribute
+    var kind: AttributeKind
+    var fadeable: Bool
+    var resolution: Resolution
+    var universe: Int
+    var address: Int
+    var defaultValue: Double
+}
+
+/// Validated lookup tables for a show. Constructing this is the show's lint step.
+final class ShowIndex {
+    let show: Show
+    let fixtures: [String: Fixture]
+    let types: [String: FixtureType]
+    let groups: [String: Group]
+    let presets: [String: Preset]
+    let cues: [String: Cue]
+    let playbacks: [String: Playback]
+    let slots: [FixtureAttribute: Slot]
+    let slotsByFixture: [String: [Slot]]
+    let defaults: [FixtureAttribute: Double]
+    let universes: [Int]
+
+    init(_ show: Show) throws {
+        self.show = show
+        fixtures = try Self.unique(show.fixtures.map { ($0.id, $0) }, label: "fixture")
+        types = try Self.unique(show.fixtureTypes.map { ($0.id, $0) }, label: "fixture type")
+        groups = try Self.unique(show.groups.map { ($0.id, $0) }, label: "group")
+        presets = try Self.unique(show.presets.map { ($0.id, $0) }, label: "preset")
+        cues = try Self.unique(show.cues.map { ($0.id, $0) }, label: "cue")
+        playbacks = try Self.unique(show.playbacks.map { ($0.id, $0) }, label: "playback")
+
+        var built: [FixtureAttribute: Slot] = [:]
+        var byFixture: [String: [Slot]] = [:]
+        var occupied: [Int: Set<Int>] = [:]
+        var universeSet: Set<Int> = []
+
+        for fixture in show.fixtures {
+            guard let type = types[fixture.typeID] else {
+                throw LightError("Fixture \(fixture.id) uses unknown type \(fixture.typeID)")
+            }
+            guard let mode = type.modes.first(where: { $0.id == fixture.modeID }) else {
+                throw LightError("Fixture \(fixture.id) uses unknown mode \(fixture.modeID) on \(type.id)")
+            }
+            if fixture.universe < 1 || fixture.universe > 63999 {
+                throw LightError("Fixture \(fixture.id) universe \(fixture.universe) is outside 1...63999")
+            }
+            if fixture.address < 1 || fixture.address > 512 {
+                throw LightError("Fixture \(fixture.id) address \(fixture.address) is outside 1...512")
+            }
+            var seenAttributes: Set<String> = []
+            var address = fixture.address
+            var fixtureSlots: [Slot] = []
+            for channel in mode.channels {
+                let width = channel.resolution.footprint
+                let end = address + width - 1
+                if end > 512 {
+                    throw LightError("Fixture \(fixture.id) runs past DMX address 512 (ends at \(end))")
+                }
+                for used in address...end {
+                    if occupied[fixture.universe, default: []].contains(used) {
+                        throw LightError("DMX \(fixture.universe).\(used) is patched more than once (fixture \(fixture.id))")
+                    }
+                    occupied[fixture.universe, default: []].insert(used)
+                }
+                universeSet.insert(fixture.universe)
+                if channel.gap {
+                    address += width
+                    continue
+                }
+                if channel.attribute.isEmpty {
+                    throw LightError("Fixture type \(type.id) mode \(mode.id) has a channel with no attribute")
+                }
+                if !seenAttributes.insert(channel.attribute).inserted {
+                    throw LightError("Fixture type \(type.id) mode \(mode.id) repeats attribute \(channel.attribute)")
+                }
+                let key = FixtureAttribute(fixture: fixture.id, attribute: channel.attribute)
+                let slot = Slot(
+                    key: key,
+                    kind: channel.kind,
+                    fadeable: channel.fadeable,
+                    resolution: channel.resolution,
+                    universe: fixture.universe,
+                    address: address,
+                    defaultValue: clamp01(channel.defaultValue)
+                )
+                built[key] = slot
+                fixtureSlots.append(slot)
+                address += width
+            }
+            byFixture[fixture.id] = fixtureSlots
+        }
+
+        for group in show.groups {
+            for id in group.fixtureIDs where fixtures[id] == nil {
+                throw LightError("Group \(group.id) references unknown fixture \(id)")
+            }
+        }
+        for preset in show.presets {
+            try Self.checkValues(
+                groupValues: preset.groupValues,
+                fixtureValues: preset.fixtureValues,
+                groups: groups,
+                fixtures: fixtures,
+                slots: built,
+                label: "Preset \(preset.id)"
+            )
+        }
+        for cue in show.cues {
+            for presetID in cue.presets where presets[presetID] == nil {
+                throw LightError("Cue \(cue.id) references unknown preset \(presetID)")
+            }
+            if let scope = cue.fullRigGroup, groups[scope] == nil {
+                throw LightError("Cue \(cue.id) full-rig group \(scope) does not exist")
+            }
+            for fixtureID in cue.blackoutWhileMoving where fixtures[fixtureID] == nil {
+                throw LightError("Cue \(cue.id) blackout-while-moving references unknown fixture \(fixtureID)")
+            }
+            try Self.checkValues(
+                groupValues: cue.groupValues,
+                fixtureValues: cue.fixtureValues,
+                groups: groups,
+                fixtures: fixtures,
+                slots: built,
+                label: "Cue \(cue.id)"
+            )
+        }
+        for playback in show.playbacks {
+            if playback.priority >= 1_000_000 {
+                throw LightError("Playback \(playback.id) priority \(playback.priority) is reserved for the programmer")
+            }
+            if playback.cueIDs.isEmpty {
+                throw LightError("Playback \(playback.id) has no cues")
+            }
+            for cueID in playback.cueIDs where cues[cueID] == nil {
+                throw LightError("Playback \(playback.id) references unknown cue \(cueID)")
+            }
+        }
+        var pageIDs: Set<Int> = []
+        for page in show.pages {
+            if !pageIDs.insert(page.id).inserted {
+                throw LightError("Duplicate page id \(page.id)")
+            }
+            for id in page.playbackIDs where playbacks[id] == nil {
+                throw LightError("Page \(page.id) references unknown playback \(id)")
+            }
+        }
+        for binding in show.midi {
+            if binding.channel < 1 || binding.channel > 16 {
+                throw LightError("MIDI binding channel \(binding.channel) is outside 1...16")
+            }
+            if binding.note < 0 || binding.note > 127 {
+                throw LightError("MIDI note \(binding.note) is outside 0...127")
+            }
+            if let id = binding.playbackID, playbacks[id] == nil {
+                throw LightError("MIDI note \(binding.note) references unknown playback \(id)")
+            }
+        }
+
+        slots = built
+        slotsByFixture = byFixture
+        defaults = Dictionary(uniqueKeysWithValues: built.map { ($0.key, $0.value.defaultValue) })
+        universes = universeSet.sorted()
+    }
+
+    func isIntensity(_ key: FixtureAttribute) -> Bool {
+        slots[key]?.kind == .intensity
+    }
+
+    func isFadeable(_ key: FixtureAttribute) -> Bool {
+        slots[key]?.fadeable ?? true
+    }
+
+    func intensityKeys(_ fixture: String) -> [FixtureAttribute] {
+        (slotsByFixture[fixture] ?? []).filter { $0.kind == .intensity }.map(\.key)
+    }
+
+    func slotsInScope(_ cue: Cue) -> [Slot] {
+        if cue.fullRig {
+            if let groupID = cue.fullRigGroup, let group = groups[groupID] {
+                return group.fixtureIDs.flatMap { slotsByFixture[$0] ?? [] }
+            }
+            return slots.values.sorted { $0.key < $1.key }
+        }
+        return []
+    }
+
+    private static func unique<T>(_ pairs: [(String, T)], label: String) throws -> [String: T] {
+        var map: [String: T] = [:]
+        for (id, value) in pairs {
+            if id.isEmpty { throw LightError("A \(label) is missing an id") }
+            if map[id] != nil { throw LightError("Duplicate \(label) id \(id)") }
+            map[id] = value
+        }
+        return map
+    }
+
+    private static func checkValues(
+        groupValues: [String: [String: CueCell]],
+        fixtureValues: [String: [String: CueCell]],
+        groups: [String: Group],
+        fixtures: [String: Fixture],
+        slots: [FixtureAttribute: Slot],
+        label: String
+    ) throws {
+        for groupID in groupValues.keys where groups[groupID] == nil {
+            throw LightError("\(label) references unknown group \(groupID)")
+        }
+        for (fixtureID, attributes) in fixtureValues {
+            guard fixtures[fixtureID] != nil else {
+                throw LightError("\(label) references unknown fixture \(fixtureID)")
+            }
+            for attribute in attributes.keys {
+                let key = FixtureAttribute(fixture: fixtureID, attribute: attribute)
+                if slots[key] == nil {
+                    throw LightError("\(label) sets \(fixtureID).\(attribute), which that fixture does not have")
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,741 @@
+import Foundation
+
+/// One controllable parameter on one fixture. Values in the engine are normalized 0...1.
+public struct FixtureAttribute: Hashable, Codable, Comparable {
+    public var fixture: String
+    public var attribute: String
+
+    public init(fixture: String, attribute: String) {
+        self.fixture = fixture
+        self.attribute = attribute
+    }
+
+    public static func < (lhs: FixtureAttribute, rhs: FixtureAttribute) -> Bool {
+        if lhs.fixture != rhs.fixture { return lhs.fixture < rhs.fixture }
+        return lhs.attribute < rhs.attribute
+    }
+}
+
+public enum AttributeKind: String, Codable, Equatable {
+    case intensity
+    case color
+    case position
+    case beam
+    case gobo
+    case control
+    case other
+}
+
+public enum Resolution: String, Codable, Equatable {
+    case bit8 = "8"
+    case bit16 = "16"
+
+    var footprint: Int { self == .bit16 ? 2 : 1 }
+}
+
+/// One DMX slot (or a coarse/fine pair) inside a fixture mode.
+public struct ChannelDef: Codable, Equatable {
+    public var attribute: String
+    public var kind: AttributeKind
+    public var resolution: Resolution
+    public var fadeable: Bool
+    public var defaultValue: Double
+    /// Occupies DMX addresses but is not a controllable attribute.
+    public var gap: Bool
+
+    public init(
+        attribute: String,
+        kind: AttributeKind,
+        resolution: Resolution = .bit8,
+        fadeable: Bool = true,
+        defaultValue: Double = 0,
+        gap: Bool = false
+    ) {
+        self.attribute = attribute
+        self.kind = kind
+        self.resolution = resolution
+        self.fadeable = fadeable
+        self.defaultValue = defaultValue
+        self.gap = gap
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case attribute, kind, resolution, fadeable, defaultValue, gap
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        attribute = try c.decodeIfPresent(String.self, forKey: .attribute) ?? ""
+        kind = try c.decodeIfPresent(AttributeKind.self, forKey: .kind) ?? .other
+        resolution = try c.decodeIfPresent(Resolution.self, forKey: .resolution) ?? .bit8
+        fadeable = try c.decodeIfPresent(Bool.self, forKey: .fadeable) ?? (kind == .intensity || kind == .color || kind == .position || kind == .beam)
+        defaultValue = try c.decodeIfPresent(Double.self, forKey: .defaultValue) ?? 0
+        gap = try c.decodeIfPresent(Bool.self, forKey: .gap) ?? false
+        if attribute.isEmpty && !gap {
+            throw DecodingError.dataCorruptedError(
+                forKey: .attribute,
+                in: c,
+                debugDescription: "Channel needs an attribute name"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(attribute, forKey: .attribute)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(resolution, forKey: .resolution)
+        try c.encode(fadeable, forKey: .fadeable)
+        try c.encode(defaultValue, forKey: .defaultValue)
+        try c.encode(gap, forKey: .gap)
+    }
+}
+
+public struct FixtureMode: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var channels: [ChannelDef]
+
+    public init(id: String, name: String? = nil, channels: [ChannelDef]) {
+        self.id = id
+        self.name = name ?? id
+        self.channels = channels
+    }
+}
+
+public struct FixtureType: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var manufacturer: String?
+    public var modes: [FixtureMode]
+
+    public init(id: String, name: String, manufacturer: String? = nil, modes: [FixtureMode]) {
+        self.id = id
+        self.name = name
+        self.manufacturer = manufacturer
+        self.modes = modes
+    }
+}
+
+public struct Fixture: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var typeID: String
+    public var modeID: String
+    /// DMX universe, 1-based. sACN uses this number directly.
+    public var universe: Int
+    /// DMX start address, 1-based.
+    public var address: Int
+    public var neverMoveInBlack: Bool
+
+    public init(
+        id: String,
+        name: String? = nil,
+        typeID: String,
+        modeID: String,
+        universe: Int,
+        address: Int,
+        neverMoveInBlack: Bool = false
+    ) {
+        self.id = id
+        self.name = name ?? id
+        self.typeID = typeID
+        self.modeID = modeID
+        self.universe = universe
+        self.address = address
+        self.neverMoveInBlack = neverMoveInBlack
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, universe, address, neverMoveInBlack
+        case typeID = "type"
+        case modeID = "mode"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        typeID = try c.decode(String.self, forKey: .typeID)
+        modeID = try c.decode(String.self, forKey: .modeID)
+        universe = try c.decode(Int.self, forKey: .universe)
+        address = try c.decode(Int.self, forKey: .address)
+        neverMoveInBlack = try c.decodeIfPresent(Bool.self, forKey: .neverMoveInBlack) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(typeID, forKey: .typeID)
+        try c.encode(modeID, forKey: .modeID)
+        try c.encode(universe, forKey: .universe)
+        try c.encode(address, forKey: .address)
+        try c.encode(neverMoveInBlack, forKey: .neverMoveInBlack)
+    }
+}
+
+/// A stored cue cell. JSON accepts a bare number, the string "release", or an object.
+public struct CueCell: Codable, Equatable {
+    public var release: Bool
+    public var value: Double
+    public var fade: Double?
+    public var downFade: Double?
+    public var delay: Double?
+
+    public init(value: Double, fade: Double? = nil, downFade: Double? = nil, delay: Double? = nil) {
+        self.release = false
+        self.value = value
+        self.fade = fade
+        self.downFade = downFade
+        self.delay = delay
+    }
+
+    public static func release(fade: Double? = nil, delay: Double? = nil) -> CueCell {
+        CueCell(release: true, value: 0, fade: fade, downFade: nil, delay: delay)
+    }
+
+    private init(release: Bool, value: Double, fade: Double?, downFade: Double?, delay: Double?) {
+        self.release = release
+        self.value = value
+        self.fade = fade
+        self.downFade = downFade
+        self.delay = delay
+    }
+
+    private struct Object: Codable {
+        var value: Double?
+        var release: Bool?
+        var fade: Double?
+        var downFade: Double?
+        var delay: Double?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if single.decodeNil() {
+            self = .release()
+            return
+        }
+        if let number = try? single.decode(Double.self) {
+            self.init(value: number)
+            return
+        }
+        if let text = try? single.decode(String.self) {
+            guard text.lowercased() == "release" else {
+                throw DecodingError.dataCorruptedError(
+                    in: single,
+                    debugDescription: "Cue value \"\(text)\" is not a number or \"release\""
+                )
+            }
+            self = .release()
+            return
+        }
+        let object = try single.decode(Object.self)
+        if object.release == true {
+            self = .release(fade: object.fade ?? object.downFade, delay: object.delay)
+            return
+        }
+        guard let value = object.value else {
+            throw DecodingError.dataCorruptedError(
+                in: single,
+                debugDescription: "Cue value object needs \"value\" or \"release\": true"
+            )
+        }
+        self.init(value: value, fade: object.fade, downFade: object.downFade, delay: object.delay)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var single = encoder.singleValueContainer()
+        if release && fade == nil && delay == nil {
+            try single.encode("release")
+            return
+        }
+        if !release && fade == nil && downFade == nil && delay == nil {
+            try single.encode(value)
+            return
+        }
+        try single.encode(Object(value: release ? nil : value, release: release ? true : nil, fade: fade, downFade: downFade, delay: delay))
+    }
+
+    var overridesTiming: Bool {
+        fade != nil || downFade != nil || delay != nil
+    }
+}
+
+public struct Group: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var fixtureIDs: [String]
+
+    public init(id: String, name: String? = nil, fixtureIDs: [String]) {
+        self.id = id
+        self.name = name ?? id
+        self.fixtureIDs = fixtureIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name
+        case fixtureIDs = "fixtures"
+    }
+}
+
+public struct Preset: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var groupValues: [String: [String: CueCell]]
+    public var fixtureValues: [String: [String: CueCell]]
+
+    public init(
+        id: String,
+        name: String? = nil,
+        groupValues: [String: [String: CueCell]] = [:],
+        fixtureValues: [String: [String: CueCell]] = [:]
+    ) {
+        self.id = id
+        self.name = name ?? id
+        self.groupValues = groupValues
+        self.fixtureValues = fixtureValues
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, groupValues, fixtureValues
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
+        fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(groupValues, forKey: .groupValues)
+        try c.encode(fixtureValues, forKey: .fixtureValues)
+    }
+}
+
+public struct Cue: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var fadeIn: Double
+    public var fadeOut: Double
+    public var delay: Double
+    public var snapDelay: Double
+    /// Assert fixture defaults for every attribute in scope, then apply stored values.
+    public var fullRig: Bool
+    /// When fullRig is set, limit that scope to one group. Nil means every patched fixture.
+    public var fullRigGroup: String?
+    /// Values apply while this cue is current and do not track into later cues.
+    public var cueOnly: Bool
+    /// Skip move-in-black pre-positioning for this cue.
+    public var dontPrePosition: Bool
+    /// Fixtures that should dim out, move, then fade back up on the way into this cue.
+    public var blackoutWhileMoving: [String]
+    public var presets: [String]
+    public var groupValues: [String: [String: CueCell]]
+    public var fixtureValues: [String: [String: CueCell]]
+
+    public init(
+        id: String,
+        name: String? = nil,
+        fadeIn: Double = 0,
+        fadeOut: Double = 0,
+        delay: Double = 0,
+        snapDelay: Double = 0,
+        fullRig: Bool = false,
+        fullRigGroup: String? = nil,
+        cueOnly: Bool = false,
+        dontPrePosition: Bool = false,
+        blackoutWhileMoving: [String] = [],
+        presets: [String] = [],
+        groupValues: [String: [String: CueCell]] = [:],
+        fixtureValues: [String: [String: CueCell]] = [:]
+    ) {
+        self.id = id
+        self.name = name ?? id
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
+        self.delay = delay
+        self.snapDelay = snapDelay
+        self.fullRig = fullRig
+        self.fullRigGroup = fullRigGroup
+        self.cueOnly = cueOnly
+        self.dontPrePosition = dontPrePosition
+        self.blackoutWhileMoving = blackoutWhileMoving
+        self.presets = presets
+        self.groupValues = groupValues
+        self.fixtureValues = fixtureValues
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, fadeIn, fadeOut, delay, snapDelay, fullRig, fullRigGroup
+        case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        delay = try c.decodeIfPresent(Double.self, forKey: .delay) ?? 0
+        snapDelay = try c.decodeIfPresent(Double.self, forKey: .snapDelay) ?? 0
+        fullRig = try c.decodeIfPresent(Bool.self, forKey: .fullRig) ?? false
+        fullRigGroup = try c.decodeIfPresent(String.self, forKey: .fullRigGroup)
+        cueOnly = try c.decodeIfPresent(Bool.self, forKey: .cueOnly) ?? false
+        dontPrePosition = try c.decodeIfPresent(Bool.self, forKey: .dontPrePosition) ?? false
+        blackoutWhileMoving = try c.decodeIfPresent([String].self, forKey: .blackoutWhileMoving) ?? []
+        presets = try c.decodeIfPresent([String].self, forKey: .presets) ?? []
+        groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
+        fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(fadeIn, forKey: .fadeIn)
+        try c.encode(fadeOut, forKey: .fadeOut)
+        try c.encode(delay, forKey: .delay)
+        try c.encode(snapDelay, forKey: .snapDelay)
+        try c.encode(fullRig, forKey: .fullRig)
+        try c.encodeIfPresent(fullRigGroup, forKey: .fullRigGroup)
+        try c.encode(cueOnly, forKey: .cueOnly)
+        try c.encode(dontPrePosition, forKey: .dontPrePosition)
+        try c.encode(blackoutWhileMoving, forKey: .blackoutWhileMoving)
+        try c.encode(presets, forKey: .presets)
+        try c.encode(groupValues, forKey: .groupValues)
+        try c.encode(fixtureValues, forKey: .fixtureValues)
+    }
+}
+
+public enum FaderMode: String, Codable, Equatable {
+    /// Timed fades run on GO. The fader scales intensity only.
+    case master
+    /// The fader is the crossfade. Snap attributes switch at 50%.
+    case manual
+}
+
+public enum ButtonMode: String, Codable, Equatable {
+    case go
+    case toggle
+    case flash
+    case temp
+}
+
+public struct Playback: Codable, Equatable {
+    public var id: String
+    public var name: String
+    /// Higher number wins. Playbacks should stay below 1_000_000; the programmer sits above that.
+    public var priority: Int
+    public var cueIDs: [String]
+    /// Default off. When on, later cues keep earlier values until a cue changes or releases them.
+    public var tracking: Bool
+    /// Default on. Pre-position dark fixtures before their intensity fades up.
+    public var moveInBlack: Bool
+    public var activateAtStartup: Bool
+    public var wrapAround: Bool
+    /// Intensity from this playback competes by level (highest takes precedence) instead of priority.
+    public var dimmerHTP: Bool
+    public var exclusiveGroup: String?
+    public var fader: Double
+    public var faderMode: FaderMode
+    public var button: ButtonMode
+    /// Nil uses the current cue's fade-out time when the playback is released.
+    public var releaseTime: Double?
+
+    public init(
+        id: String,
+        name: String? = nil,
+        priority: Int,
+        cueIDs: [String],
+        tracking: Bool = false,
+        moveInBlack: Bool = true,
+        activateAtStartup: Bool = false,
+        wrapAround: Bool = false,
+        dimmerHTP: Bool = false,
+        exclusiveGroup: String? = nil,
+        fader: Double = 1,
+        faderMode: FaderMode = .master,
+        button: ButtonMode = .go,
+        releaseTime: Double? = nil
+    ) {
+        self.id = id
+        self.name = name ?? id
+        self.priority = priority
+        self.cueIDs = cueIDs
+        self.tracking = tracking
+        self.moveInBlack = moveInBlack
+        self.activateAtStartup = activateAtStartup
+        self.wrapAround = wrapAround
+        self.dimmerHTP = dimmerHTP
+        self.exclusiveGroup = exclusiveGroup
+        self.fader = fader
+        self.faderMode = faderMode
+        self.button = button
+        self.releaseTime = releaseTime
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, priority, tracking, moveInBlack, activateAtStartup, wrapAround
+        case dimmerHTP, exclusiveGroup, fader, faderMode, button, releaseTime
+        case cueIDs = "cues"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+        cueIDs = try c.decodeIfPresent([String].self, forKey: .cueIDs) ?? []
+        tracking = try c.decodeIfPresent(Bool.self, forKey: .tracking) ?? false
+        moveInBlack = try c.decodeIfPresent(Bool.self, forKey: .moveInBlack) ?? true
+        activateAtStartup = try c.decodeIfPresent(Bool.self, forKey: .activateAtStartup) ?? false
+        wrapAround = try c.decodeIfPresent(Bool.self, forKey: .wrapAround) ?? false
+        dimmerHTP = try c.decodeIfPresent(Bool.self, forKey: .dimmerHTP) ?? false
+        exclusiveGroup = try c.decodeIfPresent(String.self, forKey: .exclusiveGroup)
+        fader = try c.decodeIfPresent(Double.self, forKey: .fader) ?? 1
+        faderMode = try c.decodeIfPresent(FaderMode.self, forKey: .faderMode) ?? .master
+        button = try c.decodeIfPresent(ButtonMode.self, forKey: .button) ?? .go
+        releaseTime = try c.decodeIfPresent(Double.self, forKey: .releaseTime)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(priority, forKey: .priority)
+        try c.encode(cueIDs, forKey: .cueIDs)
+        try c.encode(tracking, forKey: .tracking)
+        try c.encode(moveInBlack, forKey: .moveInBlack)
+        try c.encode(activateAtStartup, forKey: .activateAtStartup)
+        try c.encode(wrapAround, forKey: .wrapAround)
+        try c.encode(dimmerHTP, forKey: .dimmerHTP)
+        try c.encodeIfPresent(exclusiveGroup, forKey: .exclusiveGroup)
+        try c.encode(fader, forKey: .fader)
+        try c.encode(faderMode, forKey: .faderMode)
+        try c.encode(button, forKey: .button)
+        try c.encodeIfPresent(releaseTime, forKey: .releaseTime)
+    }
+}
+
+public struct Page: Codable, Equatable {
+    public var id: Int
+    public var name: String
+    public var playbackIDs: [String]
+
+    public init(id: Int, name: String? = nil, playbackIDs: [String]) {
+        self.id = id
+        self.name = name ?? "Page \(id)"
+        self.playbackIDs = playbackIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name
+        case playbackIDs = "playbacks"
+    }
+}
+
+public enum MIDIAction: String, Codable, Equatable {
+    case go, back, release, toggle, flash, temp, blackout, cue
+}
+
+public struct MIDIBinding: Codable, Equatable {
+    /// 1-based MIDI channel, 1...16.
+    public var channel: Int
+    public var note: Int
+    public var action: MIDIAction
+    public var playbackID: String?
+    public var cueName: String?
+    public var velocityIsFader: Bool
+
+    public init(
+        channel: Int,
+        note: Int,
+        action: MIDIAction,
+        playbackID: String? = nil,
+        cueName: String? = nil,
+        velocityIsFader: Bool = false
+    ) {
+        self.channel = channel
+        self.note = note
+        self.action = action
+        self.playbackID = playbackID
+        self.cueName = cueName
+        self.velocityIsFader = velocityIsFader
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case channel, note, action, velocityIsFader
+        case playbackID = "playback"
+        case cueName = "cue"
+    }
+}
+
+public struct ShowSettings: Codable, Equatable {
+    public var mibDelay: Double
+    public var mibFade: Double
+    public var mibThreshold: Double
+    public var refreshHz: Double
+    /// Added to the show universe when building an Art-Net port-address.
+    /// Default -1 sends show universe 1 as Art-Net port-address 0.
+    public var artNetUniverseOffset: Int
+    public var sacnPriority: Int
+    public var sacnSourceName: String
+
+    public init(
+        mibDelay: Double = 1,
+        mibFade: Double = 3,
+        mibThreshold: Double = 0.02,
+        refreshHz: Double = 44,
+        artNetUniverseOffset: Int = -1,
+        sacnPriority: Int = 100,
+        sacnSourceName: String = "LightEngine"
+    ) {
+        self.mibDelay = mibDelay
+        self.mibFade = mibFade
+        self.mibThreshold = mibThreshold
+        self.refreshHz = refreshHz
+        self.artNetUniverseOffset = artNetUniverseOffset
+        self.sacnPriority = sacnPriority
+        self.sacnSourceName = sacnSourceName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = ShowSettings()
+        mibDelay = try c.decodeIfPresent(Double.self, forKey: .mibDelay) ?? defaults.mibDelay
+        mibFade = try c.decodeIfPresent(Double.self, forKey: .mibFade) ?? defaults.mibFade
+        mibThreshold = try c.decodeIfPresent(Double.self, forKey: .mibThreshold) ?? defaults.mibThreshold
+        refreshHz = try c.decodeIfPresent(Double.self, forKey: .refreshHz) ?? defaults.refreshHz
+        artNetUniverseOffset = try c.decodeIfPresent(Int.self, forKey: .artNetUniverseOffset) ?? defaults.artNetUniverseOffset
+        sacnPriority = try c.decodeIfPresent(Int.self, forKey: .sacnPriority) ?? defaults.sacnPriority
+        sacnSourceName = try c.decodeIfPresent(String.self, forKey: .sacnSourceName) ?? defaults.sacnSourceName
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mibDelay, forKey: .mibDelay)
+        try c.encode(mibFade, forKey: .mibFade)
+        try c.encode(mibThreshold, forKey: .mibThreshold)
+        try c.encode(refreshHz, forKey: .refreshHz)
+        try c.encode(artNetUniverseOffset, forKey: .artNetUniverseOffset)
+        try c.encode(sacnPriority, forKey: .sacnPriority)
+        try c.encode(sacnSourceName, forKey: .sacnSourceName)
+    }
+}
+
+public struct Show: Codable, Equatable {
+    public var name: String
+    public var settings: ShowSettings
+    public var fixtureTypes: [FixtureType]
+    public var fixtures: [Fixture]
+    public var groups: [Group]
+    public var presets: [Preset]
+    public var cues: [Cue]
+    public var playbacks: [Playback]
+    public var pages: [Page]
+    public var midi: [MIDIBinding]
+
+    public init(
+        name: String,
+        settings: ShowSettings = ShowSettings(),
+        fixtureTypes: [FixtureType],
+        fixtures: [Fixture],
+        groups: [Group] = [],
+        presets: [Preset] = [],
+        cues: [Cue],
+        playbacks: [Playback],
+        pages: [Page] = [],
+        midi: [MIDIBinding] = []
+    ) {
+        self.name = name
+        self.settings = settings
+        self.fixtureTypes = fixtureTypes
+        self.fixtures = fixtures
+        self.groups = groups
+        self.presets = presets
+        self.cues = cues
+        self.playbacks = playbacks
+        self.pages = pages
+        self.midi = midi
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Untitled show"
+        settings = try c.decodeIfPresent(ShowSettings.self, forKey: .settings) ?? ShowSettings()
+        fixtureTypes = try c.decodeIfPresent([FixtureType].self, forKey: .fixtureTypes) ?? []
+        fixtures = try c.decodeIfPresent([Fixture].self, forKey: .fixtures) ?? []
+        groups = try c.decodeIfPresent([Group].self, forKey: .groups) ?? []
+        presets = try c.decodeIfPresent([Preset].self, forKey: .presets) ?? []
+        cues = try c.decodeIfPresent([Cue].self, forKey: .cues) ?? []
+        playbacks = try c.decodeIfPresent([Playback].self, forKey: .playbacks) ?? []
+        pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
+        midi = try c.decodeIfPresent([MIDIBinding].self, forKey: .midi) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(settings, forKey: .settings)
+        try c.encode(fixtureTypes, forKey: .fixtureTypes)
+        try c.encode(fixtures, forKey: .fixtures)
+        try c.encode(groups, forKey: .groups)
+        try c.encode(presets, forKey: .presets)
+        try c.encode(cues, forKey: .cues)
+        try c.encode(playbacks, forKey: .playbacks)
+        try c.encode(pages, forKey: .pages)
+        try c.encode(midi, forKey: .midi)
+    }
+
+    public static func load(from url: URL) throws -> Show {
+        let data = try Data(contentsOf: url)
+        return try load(from: data)
+    }
+
+    public static func load(from data: Data) throws -> Show {
+        let show: Show
+        do {
+            show = try JSONDecoder().decode(Show.self, from: data)
+        } catch let error as DecodingError {
+            throw LightError("Could not read show JSON: \(error.pretty)")
+        }
+        do {
+            _ = try ShowIndex(show)
+        } catch {
+            throw error
+        }
+        return show
+    }
+}
+
+extension DecodingError {
+    var pretty: String {
+        switch self {
+        case .keyNotFound(let key, let context):
+            return "Missing \(key.stringValue) at \(context.codingPath.map(\.stringValue).joined(separator: "."))"
+        case .typeMismatch(let type, let context):
+            return "Wrong type for \(type) at \(context.codingPath.map(\.stringValue).joined(separator: ".")): \(context.debugDescription)"
+        case .valueNotFound(let type, let context):
+            return "Missing \(type) at \(context.codingPath.map(\.stringValue).joined(separator: "."))"
+        case .dataCorrupted(let context):
+            return "\(context.codingPath.map(\.stringValue).joined(separator: ".")): \(context.debugDescription)"
+        @unknown default:
+            return "\(self)"
+        }
+    }
+}

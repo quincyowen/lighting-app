@@ -1,0 +1,200 @@
+import Foundation
+
+public enum TriggerCommand: Equatable {
+    case go(String)
+    case back(String)
+    case release(String)
+    case gotoCue(playback: String, number: Int)
+    case fader(String, Double)
+    case flash(String, Bool)
+    case temp(String, Bool)
+    case toggle(String)
+    case blackout(Bool)
+    case grandMaster(Double)
+    case page(Int)
+    case cueNamed(String)
+}
+
+public struct MIDIEvent: Equatable {
+    public var channel: Int
+    public var note: Int
+    public var velocity: Int
+    public var noteOn: Bool
+
+    public init(channel: Int, note: Int, velocity: Int, noteOn: Bool) {
+        self.channel = channel
+        self.note = note
+        self.velocity = velocity
+        self.noteOn = noteOn
+    }
+}
+
+public struct MIDILearn: Equatable {
+    public var action: MIDIAction
+    public var playbackID: String?
+    public var cueName: String?
+    public var velocityIsFader: Bool
+
+    public init(action: MIDIAction, playbackID: String? = nil, cueName: String? = nil, velocityIsFader: Bool = false) {
+        self.action = action
+        self.playbackID = playbackID
+        self.cueName = cueName
+        self.velocityIsFader = velocityIsFader
+    }
+}
+
+/// Maps already-decoded MIDI notes and OSC messages onto engine commands.
+///
+/// Live MIDI ports are intentionally not opened here. CoreMIDI is Apple-only,
+/// and the macOS app (or a network bridge) feeds notes in. Learn mode arms the
+/// next note-on and stores a binding without firing it.
+public final class TriggerRouter {
+    public private(set) var midi: [MIDIBinding]
+    public private(set) var learning: MIDILearn?
+
+    public init(midi: [MIDIBinding] = []) {
+        self.midi = midi
+    }
+
+    public func learn(_ request: MIDILearn) {
+        learning = request
+    }
+
+    public func cancelLearn() {
+        learning = nil
+    }
+
+    public func commands(for event: MIDIEvent) -> [TriggerCommand] {
+        if event.noteOn, let pending = learning {
+            midi.removeAll { $0.channel == event.channel && $0.note == event.note }
+            midi.append(MIDIBinding(
+                channel: event.channel,
+                note: event.note,
+                action: pending.action,
+                playbackID: pending.playbackID,
+                cueName: pending.cueName,
+                velocityIsFader: pending.velocityIsFader
+            ))
+            learning = nil
+            return []
+        }
+        let matches = midi.filter { $0.channel == event.channel && $0.note == event.note }
+        var commands: [TriggerCommand] = []
+        for binding in matches {
+            if event.noteOn && binding.velocityIsFader, let playback = binding.playbackID {
+                commands.append(.fader(playback, clamp01(Double(event.velocity) / 127)))
+            }
+            if let command = command(for: binding, noteOn: event.noteOn) {
+                commands.append(command)
+            }
+        }
+        return commands
+    }
+
+    public func commands(for message: OSCMessage) -> [TriggerCommand] {
+        let parts = message.address.split(separator: "/").map(String.init)
+        guard let root = parts.first, root == "light" else { return [] }
+        if parts.count >= 4, parts[1] == "cue", parts.last == "go" {
+            let name = parts[2..<(parts.count - 1)].joined(separator: "/")
+            return [.cueNamed(name)]
+        }
+        if parts.count == 2 && (parts[1] == "go" || parts[1] == "cue"), let name = stringArg(message) {
+            return [.cueNamed(name)]
+        }
+        if parts.count == 2 && parts[1] == "blackout" {
+            return [.blackout(boolArg(message) ?? true)]
+        }
+        if parts.count == 2 && parts[1] == "master", let value = numberArg(message) {
+            return [.grandMaster(value)]
+        }
+        if parts.count == 2 && parts[1] == "page", let value = numberArg(message) {
+            return [.page(Int(value))]
+        }
+        guard parts.count >= 4, parts[1] == "playback" else { return [] }
+        let id = parts[2]
+        switch parts[3] {
+        case "go": return [.go(id)]
+        case "back": return [.back(id)]
+        case "release": return [.release(id)]
+        case "toggle": return [.toggle(id)]
+        case "goto":
+            guard let number = numberArg(message) else { return [] }
+            return [.gotoCue(playback: id, number: Int(number))]
+        case "fader":
+            guard let value = numberArg(message) else { return [] }
+            return [.fader(id, value)]
+        case "flash":
+            return [.flash(id, boolArg(message) ?? true)]
+        case "temp":
+            return [.temp(id, boolArg(message) ?? true)]
+        default:
+            return []
+        }
+    }
+
+    private func command(for binding: MIDIBinding, noteOn: Bool) -> TriggerCommand? {
+        switch binding.action {
+        case .go:
+            return noteOn ? binding.playbackID.map(TriggerCommand.go) : nil
+        case .back:
+            return noteOn ? binding.playbackID.map(TriggerCommand.back) : nil
+        case .release:
+            return noteOn ? binding.playbackID.map(TriggerCommand.release) : nil
+        case .toggle:
+            return noteOn ? binding.playbackID.map(TriggerCommand.toggle) : nil
+        case .flash:
+            guard let id = binding.playbackID else { return nil }
+            return .flash(id, noteOn)
+        case .temp:
+            guard let id = binding.playbackID else { return nil }
+            return .temp(id, noteOn)
+        case .blackout:
+            return .blackout(noteOn)
+        case .cue:
+            guard noteOn, let name = binding.cueName else { return nil }
+            return .cueNamed(name)
+        }
+    }
+
+    private func numberArg(_ message: OSCMessage) -> Double? {
+        switch message.arguments.first {
+        case .float(let value): return value
+        case .int(let value): return Double(value)
+        default: return nil
+        }
+    }
+
+    private func stringArg(_ message: OSCMessage) -> String? {
+        if case .string(let value) = message.arguments.first { return value }
+        return nil
+    }
+
+    private func boolArg(_ message: OSCMessage) -> Bool? {
+        switch message.arguments.first {
+        case .bool(let value): return value
+        case .int(let value): return value != 0
+        case .float(let value): return value >= 0.5
+        default: return nil
+        }
+    }
+}
+
+public enum Feedback {
+    public static func messages(for snapshot: EngineSnapshot) -> [OSCMessage] {
+        var messages: [OSCMessage] = [
+            OSCMessage(address: "/light/feedback/master", arguments: [.float(snapshot.grandMaster)]),
+            OSCMessage(address: "/light/feedback/blackout", arguments: [.int(snapshot.blackout ? 1 : 0)]),
+        ]
+        if let page = snapshot.page {
+            messages.append(OSCMessage(address: "/light/feedback/page", arguments: [.int(Int32(page))]))
+        }
+        for playback in snapshot.playbacks {
+            let base = "/light/feedback/playback/\(playback.id)"
+            messages.append(OSCMessage(address: base + "/active", arguments: [.int(playback.active ? 1 : 0)]))
+            messages.append(OSCMessage(address: base + "/fader", arguments: [.float(playback.fader)]))
+            messages.append(OSCMessage(address: base + "/cue", arguments: [.string(playback.cueName ?? "")]))
+            messages.append(OSCMessage(address: base + "/progress", arguments: [.float(playback.fadeProgress)]))
+        }
+        return messages
+    }
+}

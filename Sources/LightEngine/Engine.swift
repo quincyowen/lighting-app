@@ -1,0 +1,784 @@
+import Foundation
+
+public struct PlaybackSnapshot: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var active: Bool
+    public var releasing: Bool
+    public var fader: Double
+    public var priority: Int
+    public var cueNumber: Int?
+    public var cueID: String?
+    public var cueName: String?
+    public var fadeProgress: Double
+    public var exclusiveGroup: String?
+}
+
+public struct EngineSnapshot: Codable, Equatable {
+    public var time: Double
+    public var grandMaster: Double
+    public var blackout: Bool
+    public var page: Int?
+    public var playbacks: [PlaybackSnapshot]
+}
+
+public final class StateStream {
+    public private(set) var latest: EngineSnapshot?
+    private var subscribers: [UUID: (EngineSnapshot) -> Void] = [:]
+
+    public init() {}
+
+    @discardableResult
+    public func subscribe(_ body: @escaping (EngineSnapshot) -> Void) -> UUID {
+        let id = UUID()
+        subscribers[id] = body
+        if let latest { body(latest) }
+        return id
+    }
+
+    public func unsubscribe(_ id: UUID) {
+        subscribers.removeValue(forKey: id)
+    }
+
+    func publish(_ snapshot: EngineSnapshot) {
+        latest = snapshot
+        for body in subscribers.values {
+            body(snapshot)
+        }
+    }
+}
+
+/// Headless lighting engine. Call `tick()` at about 44 Hz from the host, or
+/// drive `time` yourself in tests. The engine does not sleep.
+public final class Engine {
+    public let show: Show
+    public var output: DMXOutput
+    public var time: Double = 0
+    public private(set) var grandMaster: Double = 1
+    public private(set) var blackout = false
+    public private(set) var currentPage: Int?
+    public private(set) var programmerEnabled = false
+    public private(set) var universes: [Int: [UInt8]] = [:]
+    public let stream = StateStream()
+    public let triggers: TriggerRouter
+
+    let index: ShowIndex
+    private var runtimes: [String: PlaybackRuntime] = [:]
+    private var nextSerial = 0
+    private var programmerValues: [FixtureAttribute: Double] = [:]
+    private var parked: [FixtureAttribute: Double] = [:]
+    private var effects: [Effect] = []
+    private var lastPreSafety: [FixtureAttribute: Double] = [:]
+    private var lastFinal: [FixtureAttribute: Double] = [:]
+    private var lastOwners: [FixtureAttribute: String] = [:]
+    private var finalLevels: [FixtureAttribute: Double] = [:]
+    private var hasRendered = false
+    private let programmerID = "@programmer"
+    private let programmerPriority = 1_000_000
+
+    public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
+        self.show = show
+        self.output = output
+        index = try ShowIndex(show)
+        triggers = TriggerRouter(midi: show.midi)
+        for playback in show.playbacks {
+            let runtime = PlaybackRuntime()
+            runtime.fader = clamp01(playback.fader)
+            runtimes[playback.id] = runtime
+        }
+        lastPreSafety = index.defaults
+        lastFinal = index.defaults
+        currentPage = show.pages.first?.id
+    }
+
+    // MARK: Clock
+
+    public func start() throws {
+        let startup = show.playbacks.filter(\.activateAtStartup).sorted { $0.priority < $1.priority }
+        if startup.isEmpty {
+            render()
+            return
+        }
+        for playback in startup where !playback.cueIDs.isEmpty {
+            try beginCue(playback, index: 0, instant: false)
+        }
+    }
+
+    public func tick() {
+        render()
+    }
+
+    // MARK: Playback
+
+    public func go(_ id: String) throws {
+        let playback = try requirePlayback(id)
+        guard let next = goIndex(playback, runtimes[id]!) else { return }
+        try beginCue(playback, index: next, instant: false)
+    }
+
+    public func back(_ id: String) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        let destination = max(0, (runtime.cueIndex ?? 0) - (runtime.cueIndex == nil ? 0 : 1))
+        guard playback.cueIDs.indices.contains(destination) else { return }
+        try beginCue(playback, index: destination, instant: false)
+    }
+
+    /// Cue numbers are 1-based, the way they are on a console.
+    public func goto(_ id: String, cue number: Int) throws {
+        let playback = try requirePlayback(id)
+        guard number >= 1, number <= playback.cueIDs.count else {
+            throw LightError("Playback \(id) has no cue \(number)")
+        }
+        try beginCue(playback, index: number - 1, instant: false)
+    }
+
+    public func release(_ id: String) throws {
+        _ = try requirePlayback(id)
+        beginRelease(id)
+        render()
+    }
+
+    public func setFader(_ id: String, _ value: Double) throws {
+        _ = try requirePlayback(id)
+        runtimes[id]!.fader = clamp01(value)
+        render()
+    }
+
+    public func toggle(_ id: String) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        if runtime.active && !runtime.releasing {
+            beginRelease(id)
+            render()
+        } else {
+            try beginCue(playback, index: runtime.cueIndex ?? 0, instant: false)
+        }
+    }
+
+    public func flash(_ id: String, down: Bool) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        if down {
+            if !runtime.flashHeld {
+                runtime.wasActiveBeforeFlash = runtime.active && !runtime.releasing
+            }
+            runtime.flashHeld = true
+            if !runtime.active || runtime.releasing || runtime.cueIndex == nil {
+                try beginCue(playback, index: runtime.cueIndex ?? 0, instant: true)
+            } else {
+                render()
+            }
+        } else {
+            let restore = runtime.wasActiveBeforeFlash
+            runtime.flashHeld = false
+            if restore {
+                render()
+            } else {
+                beginRelease(id, duration: 0)
+                render()
+            }
+        }
+    }
+
+    public func temp(_ id: String, down: Bool) throws {
+        let playback = try requirePlayback(id)
+        let runtime = runtimes[id]!
+        if down {
+            runtime.tempHeld = true
+            if !runtime.active || runtime.releasing {
+                try beginCue(playback, index: runtime.cueIndex ?? 0, instant: false)
+            } else {
+                render()
+            }
+        } else if runtime.tempHeld {
+            runtime.tempHeld = false
+            beginRelease(id)
+            render()
+        }
+    }
+
+    public func press(_ id: String, down: Bool) throws {
+        let playback = try requirePlayback(id)
+        switch playback.button {
+        case .go:
+            if down { try go(id) }
+        case .toggle:
+            if down { try toggle(id) }
+        case .flash:
+            try flash(id, down: down)
+        case .temp:
+            try temp(id, down: down)
+        }
+    }
+
+    public func goCue(named raw: String) throws {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var matches: [(Playback, Int)] = []
+        for playback in show.playbacks {
+            for (offset, cueID) in playback.cueIDs.enumerated() {
+                guard let cue = index.cues[cueID] else { continue }
+                if cue.name == name || cue.id == name {
+                    matches.append((playback, offset))
+                }
+            }
+        }
+        if matches.isEmpty, let slash = name.firstIndex(of: "/") {
+            let playbackName = String(name[..<slash])
+            let cueName = String(name[name.index(after: slash)...])
+            for playback in show.playbacks where playback.id == playbackName || playback.name == playbackName {
+                for (offset, cueID) in playback.cueIDs.enumerated() {
+                    guard let cue = index.cues[cueID] else { continue }
+                    if cue.name == cueName || cue.id == cueName {
+                        matches.append((playback, offset))
+                    }
+                }
+            }
+        }
+        guard !matches.isEmpty else {
+            throw LightError("No cue named \(name)")
+        }
+        for (playback, offset) in matches {
+            try beginCue(playback, index: offset, instant: false)
+        }
+    }
+
+    // MARK: Safety and programmer
+
+    public func setBlackout(_ on: Bool) {
+        blackout = on
+        render()
+    }
+
+    public func setGrandMaster(_ value: Double) {
+        grandMaster = clamp01(value)
+        render()
+    }
+
+    public func setPage(_ id: Int) throws {
+        if !show.pages.isEmpty && !show.pages.contains(where: { $0.id == id }) {
+            throw LightError("Unknown page \(id)")
+        }
+        currentPage = id
+        render()
+    }
+
+    public func setProgrammer(fixture: String, attribute: String, value: Double) throws {
+        let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+        guard index.slots[key] != nil else {
+            throw LightError("\(fixture).\(attribute) is not patched")
+        }
+        programmerValues[key] = clamp01(value)
+        render()
+    }
+
+    public func setProgrammerEnabled(_ enabled: Bool) {
+        programmerEnabled = enabled
+        render()
+    }
+
+    public func clearProgrammer() {
+        programmerValues.removeAll()
+        render()
+    }
+
+    public func park(fixture: String, attribute: String, value: Double?) throws {
+        let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+        guard index.slots[key] != nil else {
+            throw LightError("\(fixture).\(attribute) is not patched")
+        }
+        if let value {
+            parked[key] = clamp01(value)
+        } else {
+            parked.removeValue(forKey: key)
+        }
+        render()
+    }
+
+    public func setEffect(_ effect: Effect) {
+        effects.removeAll { $0.id == effect.id }
+        effects.append(effect)
+        render()
+    }
+
+    public func removeEffect(_ id: String) {
+        effects.removeAll { $0.id == id }
+        render()
+    }
+
+    // MARK: Triggers
+
+    public func handleMIDI(channel: Int, note: Int, velocity: Int, noteOn: Bool) throws {
+        let event = MIDIEvent(channel: channel, note: note, velocity: velocity, noteOn: noteOn)
+        for command in triggers.commands(for: event) {
+            try perform(command)
+        }
+    }
+
+    public func learnMIDI(_ request: MIDILearn) {
+        triggers.learn(request)
+    }
+
+    public func handleOSC(_ data: Data) throws {
+        for message in OSC.decode(data) {
+            for command in triggers.commands(for: message) {
+                try perform(command)
+            }
+        }
+    }
+
+    public func feedbackOSC() -> [Data] {
+        guard let snapshot = stream.latest else { return [] }
+        return Feedback.messages(for: snapshot).map(OSC.encode)
+    }
+
+    // MARK: Readback
+
+    public func value(fixture: String, attribute: String) -> Double? {
+        guard hasRendered else { return nil }
+        return finalLevels[FixtureAttribute(fixture: fixture, attribute: attribute)]
+    }
+
+    public func dmx(universe: Int, address: Int) -> Int {
+        guard address >= 1, address <= 512, let slots = universes[universe], address - 1 < slots.count else {
+            return 0
+        }
+        return Int(slots[address - 1])
+    }
+
+    public func stageReport() -> String {
+        var lines: [String] = []
+        lines.append("\(show.name)  master \(format(grandMaster))  blackout \(blackout ? "ON" : "off")")
+        for playback in show.playbacks {
+            guard let runtime = runtimes[playback.id] else { continue }
+            let cueName = cueName(playback, runtime) ?? "-"
+            let state = !runtime.active ? "off" : (runtime.releasing ? "out" : "ON ")
+            lines.append("\(state) \(playback.id)  cue \(cueName)  fader \(format(runtime.fader))  priority \(playback.priority)")
+        }
+        for universe in universes.keys.sorted() {
+            let slots = universes[universe] ?? []
+            let live = slots.enumerated().compactMap { index, level -> String? in
+                level == 0 ? nil : "\(index + 1):\(level)"
+            }
+            lines.append("Universe \(universe): \(live.isEmpty ? "(dark)" : live.joined(separator: " "))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Rendering
+
+    private func render() {
+        updateReleases()
+        let merged = self.merged()
+        lastPreSafety = merged.values
+        lastOwners = merged.owners
+        var levels = merged.values
+        applyEffects(&levels)
+        for (key, value) in parked {
+            levels[key] = value
+        }
+        if blackout || grandMaster != 1 {
+            for key in levels.keys where index.isIntensity(key) {
+                var value = (levels[key] ?? 0) * grandMaster
+                if blackout { value = 0 }
+                levels[key] = value
+            }
+        }
+        finalLevels = levels
+        lastFinal = levels
+        let buffers = renderBuffers(levels)
+        universes = buffers
+        hasRendered = true
+        output.send(universes: buffers, at: time)
+        let snapshot = makeSnapshot()
+        stream.publish(snapshot)
+    }
+
+    private func renderBuffers(_ levels: [FixtureAttribute: Double]) -> [Int: [UInt8]] {
+        var buffers: [Int: [UInt8]] = [:]
+        for universe in index.universes {
+            buffers[universe] = Array(repeating: 0, count: 512)
+        }
+        for slot in index.slots.values {
+            guard var buffer = buffers[slot.universe] else { continue }
+            let value = levels[slot.key] ?? slot.defaultValue
+            DMXEncode.write(value: value, resolution: slot.resolution, into: &buffer, address: slot.address)
+            buffers[slot.universe] = buffer
+        }
+        return buffers
+    }
+
+    private func applyEffects(_ levels: inout [FixtureAttribute: Double]) {
+        for effect in effects {
+            let offset = effect.sample(at: time) * effect.size
+            guard offset != 0 else { continue }
+            for key in effect.attributes where parked[key] == nil {
+                let base = levels[key] ?? index.defaults[key] ?? 0
+                levels[key] = clamp01(base + offset)
+            }
+        }
+    }
+
+    private func updateReleases() {
+        for playback in show.playbacks {
+            guard let runtime = runtimes[playback.id], runtime.releasing else { continue }
+            let progress = runtime.releaseDuration <= 0
+                ? 1
+                : (time - runtime.releaseStart) / runtime.releaseDuration
+            if progress >= 1 {
+                runtime.releasing = false
+                runtime.active = false
+                runtime.frozen = nil
+                runtime.programs = [:]
+                runtime.releaseProgress = 1
+            } else {
+                runtime.releaseProgress = max(0, progress)
+            }
+        }
+    }
+
+    private func merged(excluding: String? = nil) -> MergeResult {
+        Merger.merge(
+            defaults: index.defaults,
+            inputs: mergeInputs(excluding: excluding),
+            isIntensity: { self.index.isIntensity($0) }
+        )
+    }
+
+    private func mergeInputs(excluding: String?) -> [MergeInput] {
+        var inputs: [MergeInput] = []
+        for playback in show.playbacks where playback.id != excluding {
+            guard let runtime = runtimes[playback.id], runtime.active else { continue }
+            let values: [FixtureAttribute: MergeValue]
+            if runtime.releasing, let frozen = runtime.frozen {
+                values = frozen.mapValues { MergeValue(value: $0, releaseProgress: runtime.releaseProgress) }
+            } else {
+                values = programContribution(playback, runtime)
+            }
+            inputs.append(MergeInput(
+                id: playback.id,
+                priority: playback.priority,
+                serial: runtime.serial,
+                dimmerHTP: playback.dimmerHTP,
+                values: values
+            ))
+        }
+        if programmerEnabled && excluding != programmerID {
+            let values = programmerValues.mapValues { MergeValue(value: $0, releaseProgress: 0) }
+            inputs.append(MergeInput(
+                id: programmerID,
+                priority: programmerPriority,
+                serial: Int.max,
+                dimmerHTP: false,
+                values: values
+            ))
+        }
+        return inputs
+    }
+
+    private func programContribution(_ playback: Playback, _ runtime: PlaybackRuntime) -> [FixtureAttribute: MergeValue] {
+        var result: [FixtureAttribute: MergeValue] = [:]
+        if playback.faderMode == .manual {
+            let fader = runtime.flashHeld ? 1 : clamp01(runtime.fader)
+            for (key, program) in runtime.programs {
+                let target = program.to ?? program.from
+                if program.releasing {
+                    let progress = program.snap || !index.isFadeable(key) ? (fader >= 0.5 ? 1 : 0) : fader
+                    if progress < 1 {
+                        result[key] = MergeValue(value: program.from, releaseProgress: progress)
+                    }
+                    continue
+                }
+                let value: Double
+                if program.snap || !index.isFadeable(key) {
+                    value = fader >= 0.5 ? target : program.from
+                } else {
+                    value = program.from + (target - program.from) * fader
+                }
+                result[key] = MergeValue(value: value, releaseProgress: 0)
+            }
+            return result
+        }
+
+        let elapsed = time - runtime.cueStartedAt
+        for (key, program) in runtime.programs {
+            let evaluated = program.evaluate(elapsed: elapsed)
+            if evaluated.releaseProgress >= 1 { continue }
+            result[key] = MergeValue(value: evaluated.value, releaseProgress: evaluated.releaseProgress)
+        }
+        let scale = runtime.flashHeld ? 1 : clamp01(runtime.fader)
+        if scale != 1 {
+            for key in Array(result.keys) where index.isIntensity(key) {
+                guard var entry = result[key] else { continue }
+                entry.value *= scale
+                result[key] = entry
+            }
+        }
+        return result
+    }
+
+    // MARK: Cue changes
+
+    private func beginCue(_ playback: Playback, index cueIndex: Int, instant: Bool) throws {
+        guard let runtime = runtimes[playback.id] else { return }
+        if let group = playback.exclusiveGroup {
+            for other in show.playbacks where other.id != playback.id && other.exclusiveGroup == group {
+                beginRelease(other.id)
+            }
+        }
+        if hasRendered {
+            render()
+        }
+        let previous = assertedKeys(playback, runtime)
+        let others = claims(except: playback.id)
+        let fromLevels = fromLevels(for: playback, runtime: runtime)
+        let becomingActive = !(runtime.active && !runtime.releasing)
+        if becomingActive {
+            nextSerial += 1
+            runtime.serial = nextSerial
+        }
+        runtime.releasing = false
+        runtime.frozen = nil
+        runtime.releaseProgress = 0
+        runtime.active = true
+
+        let cues = try playback.cueIDs.map { id -> Cue in
+            guard let cue = index.cues[id] else {
+                throw LightError("Playback \(playback.id) references missing cue \(id)")
+            }
+            return cue
+        }
+        guard cues.indices.contains(cueIndex) else {
+            throw LightError("Playback \(playback.id) has no cue \(cueIndex + 1)")
+        }
+        var programs = try CueCompiler.compile(
+            playback: playback,
+            cues: cues,
+            cueIndex: cueIndex,
+            index: index,
+            previousKeys: previous,
+            fromLevels: fromLevels,
+            finalLevels: lastFinal,
+            others: others,
+            mySerial: runtime.serial
+        )
+        if instant {
+            for key in programs.keys {
+                programs[key]?.start = 0
+                programs[key]?.duration = 0
+                programs[key]?.bwm = nil
+            }
+        }
+        runtime.programs = programs
+        runtime.cueIndex = cueIndex
+        runtime.cueStartedAt = time
+        render()
+    }
+
+    private func beginRelease(_ id: String, duration: Double? = nil) {
+        guard let playback = index.playbacks[id], let runtime = runtimes[id], runtime.active else { return }
+        let values = contributedValues(playback, runtime)
+        let cueFade: Double
+        if let cueIndex = runtime.cueIndex,
+           playback.cueIDs.indices.contains(cueIndex),
+           let cue = index.cues[playback.cueIDs[cueIndex]] {
+            cueFade = cue.fadeOut
+        } else {
+            cueFade = 0
+        }
+        runtime.programs = [:]
+        runtime.frozen = values
+        runtime.releasing = true
+        runtime.releaseStart = time
+        runtime.releaseDuration = max(0, duration ?? playback.releaseTime ?? cueFade)
+        runtime.releaseProgress = 0
+        runtime.active = true
+        if runtime.releaseDuration <= 0 {
+            runtime.releasing = false
+            runtime.active = false
+            runtime.frozen = nil
+            runtime.releaseProgress = 1
+        }
+    }
+
+    private func contributedValues(_ playback: Playback, _ runtime: PlaybackRuntime) -> [FixtureAttribute: Double] {
+        if runtime.releasing, let frozen = runtime.frozen {
+            if runtime.releaseProgress <= 0 { return frozen }
+            let under = merged(excluding: playback.id).values
+            var blended: [FixtureAttribute: Double] = [:]
+            for (key, value) in frozen {
+                let below = under[key] ?? index.defaults[key] ?? 0
+                blended[key] = value + (below - value) * runtime.releaseProgress
+            }
+            return blended
+        }
+        let contribution = programContribution(playback, runtime)
+        let needsUnder = contribution.values.contains { $0.releaseProgress > 0 }
+        let under = needsUnder ? merged(excluding: playback.id).values : [:]
+        var values: [FixtureAttribute: Double] = [:]
+        for (key, entry) in contribution {
+            if entry.releaseProgress > 0 {
+                let below = under[key] ?? index.defaults[key] ?? 0
+                values[key] = entry.value + (below - entry.value) * entry.releaseProgress
+            } else {
+                values[key] = entry.value
+            }
+        }
+        return values
+    }
+
+    private func fromLevels(for playback: Playback, runtime: PlaybackRuntime) -> [FixtureAttribute: Double] {
+        let owned = unscaledLevels(playback, runtime)
+        var levels: [FixtureAttribute: Double] = [:]
+        for key in index.defaults.keys {
+            if lastOwners[key] == playback.id, let value = owned[key] {
+                levels[key] = value
+            } else {
+                levels[key] = lastPreSafety[key] ?? index.defaults[key] ?? 0
+            }
+        }
+        return levels
+    }
+
+    private func unscaledLevels(_ playback: Playback, _ runtime: PlaybackRuntime) -> [FixtureAttribute: Double] {
+        guard runtime.active, !runtime.releasing else { return [:] }
+        if playback.faderMode == .manual { return [:] }
+        let elapsed = time - runtime.cueStartedAt
+        var levels: [FixtureAttribute: Double] = [:]
+        for (key, program) in runtime.programs {
+            let evaluated = program.evaluate(elapsed: elapsed)
+            if evaluated.releaseProgress > 0 { continue }
+            levels[key] = evaluated.value
+        }
+        return levels
+    }
+
+    private func assertedKeys(_ playback: Playback, _ runtime: PlaybackRuntime) -> Set<FixtureAttribute> {
+        guard runtime.active else { return [] }
+        if runtime.releasing, let frozen = runtime.frozen { return Set(frozen.keys) }
+        return Set(programContribution(playback, runtime).keys)
+    }
+
+    private func claims(except id: String) -> [FixtureAttribute: OtherClaim] {
+        var map: [FixtureAttribute: OtherClaim] = [:]
+        func consider(_ key: FixtureAttribute, priority: Int, serial: Int) {
+            if let existing = map[key] {
+                let stronger = priority > existing.priority || (priority == existing.priority && serial > existing.serial)
+                if stronger { map[key] = OtherClaim(priority: priority, serial: serial) }
+            } else {
+                map[key] = OtherClaim(priority: priority, serial: serial)
+            }
+        }
+        for playback in show.playbacks where playback.id != id {
+            guard let runtime = runtimes[playback.id] else { continue }
+            for key in assertedKeys(playback, runtime) {
+                consider(key, priority: playback.priority, serial: runtime.serial)
+            }
+        }
+        if programmerEnabled {
+            for key in programmerValues.keys {
+                consider(key, priority: programmerPriority, serial: Int.max)
+            }
+        }
+        for key in parked.keys {
+            consider(key, priority: Int.max, serial: Int.max)
+        }
+        return map
+    }
+
+    private func goIndex(_ playback: Playback, _ runtime: PlaybackRuntime) -> Int? {
+        let count = playback.cueIDs.count
+        guard count > 0 else { return nil }
+        guard let current = runtime.cueIndex else { return 0 }
+        if current + 1 < count { return current + 1 }
+        if playback.wrapAround || count == 1 { return 0 }
+        if !runtime.active { return 0 }
+        return nil
+    }
+
+    private func perform(_ command: TriggerCommand) throws {
+        switch command {
+        case .go(let id): try go(id)
+        case .back(let id): try back(id)
+        case .release(let id): try release(id)
+        case .gotoCue(let id, let number): try goto(id, cue: number)
+        case .fader(let id, let value): try setFader(id, value)
+        case .flash(let id, let down): try flash(id, down: down)
+        case .temp(let id, let down): try temp(id, down: down)
+        case .toggle(let id): try toggle(id)
+        case .blackout(let on): setBlackout(on)
+        case .grandMaster(let value): setGrandMaster(value)
+        case .page(let id): try setPage(id)
+        case .cueNamed(let name): try goCue(named: name)
+        }
+    }
+
+    private func requirePlayback(_ id: String) throws -> Playback {
+        guard let playback = index.playbacks[id] else {
+            throw LightError("Unknown playback \(id)")
+        }
+        return playback
+    }
+
+    private func makeSnapshot() -> EngineSnapshot {
+        let playbacks = show.playbacks.map { playback -> PlaybackSnapshot in
+            let runtime = runtimes[playback.id]!
+            return PlaybackSnapshot(
+                id: playback.id,
+                name: playback.name,
+                active: runtime.active,
+                releasing: runtime.releasing,
+                fader: runtime.fader,
+                priority: playback.priority,
+                cueNumber: runtime.cueIndex.map { $0 + 1 },
+                cueID: runtime.cueIndex.flatMap { playback.cueIDs.indices.contains($0) ? playback.cueIDs[$0] : nil },
+                cueName: cueName(playback, runtime),
+                fadeProgress: fadeProgress(playback, runtime),
+                exclusiveGroup: playback.exclusiveGroup
+            )
+        }
+        return EngineSnapshot(
+            time: time,
+            grandMaster: grandMaster,
+            blackout: blackout,
+            page: currentPage,
+            playbacks: playbacks
+        )
+    }
+
+    private func cueName(_ playback: Playback, _ runtime: PlaybackRuntime) -> String? {
+        guard let cueIndex = runtime.cueIndex, playback.cueIDs.indices.contains(cueIndex) else { return nil }
+        return index.cues[playback.cueIDs[cueIndex]]?.name
+    }
+
+    private func fadeProgress(_ playback: Playback, _ runtime: PlaybackRuntime) -> Double {
+        if runtime.releasing { return clamp01(runtime.releaseProgress) }
+        if playback.faderMode == .manual { return clamp01(runtime.fader) }
+        guard runtime.active else { return 0 }
+        let elapsed = time - runtime.cueStartedAt
+        let end = runtime.programs.values.map { $0.start + $0.duration }.max() ?? 0
+        if end <= 0.000_001 { return 1 }
+        return clamp01(elapsed / end)
+    }
+
+    private func format(_ value: Double) -> String {
+        String(format: "%.2f", value)
+    }
+}
+
+final class PlaybackRuntime {
+    var active = false
+    var releasing = false
+    var releaseProgress = 0.0
+    var releaseStart = 0.0
+    var releaseDuration = 0.0
+    var serial = 0
+    var fader = 1.0
+    var flashHeld = false
+    var tempHeld = false
+    var wasActiveBeforeFlash = false
+    var cueIndex: Int?
+    var cueStartedAt = 0.0
+    var programs: [FixtureAttribute: AttrProgram] = [:]
+    var frozen: [FixtureAttribute: Double]?
+}
