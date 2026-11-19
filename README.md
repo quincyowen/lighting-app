@@ -12,7 +12,7 @@ swift run lightctl run Samples/sample-show.json --protocol artnet --ip 10.0.0.50
 swift run lightctl run Samples/sample-show.json --protocol sacn --multicast
 ```
 
-`swift test` runs 32 tests covering priority stacking, tracking, fades, move in black, and the Art-Net and sACN packet layouts.
+`swift test` runs 35 tests covering priority stacking, tracking, fades, move in black, ownership readback, and the Art-Net and sACN packet layouts.
 
 ## Architecture
 
@@ -200,12 +200,21 @@ While `run` is going, type `go`, `back`, `goto`, `release`, `fader`, `flash`, `t
 - **Front Overlay** (priority 50) is only the front wash, cue name `song-3/chorus`, 3 second fade. Releasing it fades back to the house look. The movers and house dimmers stay where baseline put them.
 - **Movers** (priority 30) is a two-cue list with move in black on.
 
+## macOS app
+
+`App/LightingApp.xcodeproj` is the console. It is one SwiftUI app, macOS 14 or later, with Design and Live on the same show file. Design patches fixtures (Open Fixture Library JSON or the CSV/TSV table), edits groups, presets, cue lists, timing, tracking, full rig, move in black, and blackout-while-moving, and sets Art-Net or sACN output including a 10-port Storm10 map. Live is the volunteer surface: pages of playback buttons, a cue list with GO and BACK, faders, grand master, blackout, a priority stack, and a stage plot. Each fixture is drawn in its output color with an outline in the color of the playback that owns it. Lock hands the desk to a volunteer; the show's admin code (default `2468`) unlocks programming.
+
+The engine ticks at the show's `refreshHz` (44 by default) on a background queue. CoreMIDI notes feed `handleMIDI`, including learn. OSC arrives on the show's UDP port (default 8000) and uses the same addresses as `lightctl`, including cue-by-name. Shows are JSON. The app autosaves the open file, or `~/Library/Application Support/Lighting/Autosave.json` until the first Save As. Output defaults to loopback, which does not transmit. Art-Net and sACN send only after you apply a target in Output.
+
+```bash
+xcodebuild -project App/LightingApp.xcodeproj -scheme Lighting -destination 'platform=macOS' -derivedDataPath .build/app build
+open .build/app/Build/Products/Debug/Lighting.app
+```
+
+`xcodebuild test` on that scheme runs the console unit tests and a UI test that switches Design and Live, presses GO, and checks the volunteer lock. Pass `-LightingSample` as a launch argument to open the bundled sample and skip autosave.
+
 ## What's next
 
-The engine is the piece this task asked for. Around it, later:
-
-- A native macOS SwiftUI app with a Design view (patch, programmer, store) and a Live view (pages, faders, GO). The engine API is already pull-based so the UI can tick it.
-- CoreMIDI in that app, feeding `handleMIDI`. OSC can stay on the BSD sockets in this package.
 - An MCP server that exposes GO, fader, and the state snapshot as tools.
 - A Bitfocus Companion module and a Stream Deck plugin, both TypeScript, talking to the OSC surface above.
 - Richer effects (per-fixture phase, size, and attribute selection stored in cues) and a real Lightkey fixture-library importer once an export sample is in hand.

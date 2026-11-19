@@ -7,7 +7,16 @@
     "refreshHz": 44,
     "artNetUniverseOffset": -1,
     "sacnPriority": 100,
-    "sacnSourceName": "LightEngine"
+    "sacnSourceName": "LightEngine",
+    "outputProtocol": "loopback",
+    "outputHost": "127.0.0.1",
+    "sacnMulticast": false,
+    "oscPort": 8000,
+    "storm10": [
+      { "universe": 1, "port": 1 },
+      { "universe": 2, "port": 2 }
+    ],
+    "adminCode": "2468"
   },
   "fixtureTypes": [
     {
@@ -62,13 +71,13 @@
     }
   ],
   "fixtures": [
-    { "id": "fw1", "name": "Front Wash 1", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 1 },
-    { "id": "fw2", "name": "Front Wash 2", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 5 },
-    { "id": "fw3", "name": "Front Wash 3", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 9 },
-    { "id": "house1", "name": "House 1", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 20 },
-    { "id": "house2", "name": "House 2", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 21 },
-    { "id": "mh1", "name": "Mover 1", "type": "moving-head", "mode": "standard", "universe": 2, "address": 1 },
-    { "id": "mh2", "name": "Mover 2", "type": "moving-head", "mode": "standard", "universe": 2, "address": 21 }
+    { "id": "fw1", "name": "Front Wash 1", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 1, "stageX": 0.28, "stageY": 0.78 },
+    { "id": "fw2", "name": "Front Wash 2", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 5, "stageX": 0.5, "stageY": 0.78 },
+    { "id": "fw3", "name": "Front Wash 3", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 9, "stageX": 0.72, "stageY": 0.78 },
+    { "id": "house1", "name": "House 1", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 20, "stageX": 0.38, "stageY": 0.52 },
+    { "id": "house2", "name": "House 2", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 21, "stageX": 0.62, "stageY": 0.52 },
+    { "id": "mh1", "name": "Mover 1", "type": "moving-head", "mode": "standard", "universe": 2, "address": 1, "stageX": 0.34, "stageY": 0.22 },
+    { "id": "mh2", "name": "Mover 2", "type": "moving-head", "mode": "standard", "universe": 2, "address": 21, "stageX": 0.66, "stageY": 0.22 }
   ],
   "groups": [
     { "id": "front-wash", "name": "Front Wash", "fixtures": ["fw1", "fw2", "fw3"] },

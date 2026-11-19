@@ -127,6 +127,10 @@ public struct Fixture: Codable, Equatable {
     /// DMX start address, 1-based.
     public var address: Int
     public var neverMoveInBlack: Bool
+    /// Horizontal stage position, 0...1 from stage left. Nil lets the console lay the fixture out in patch order.
+    public var stageX: Double?
+    /// Vertical stage position, 0...1 from upstage to downstage.
+    public var stageY: Double?
 
     public init(
         id: String,
@@ -135,7 +139,9 @@ public struct Fixture: Codable, Equatable {
         modeID: String,
         universe: Int,
         address: Int,
-        neverMoveInBlack: Bool = false
+        neverMoveInBlack: Bool = false,
+        stageX: Double? = nil,
+        stageY: Double? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -144,10 +150,12 @@ public struct Fixture: Codable, Equatable {
         self.universe = universe
         self.address = address
         self.neverMoveInBlack = neverMoveInBlack
+        self.stageX = stageX
+        self.stageY = stageY
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, universe, address, neverMoveInBlack
+        case id, name, universe, address, neverMoveInBlack, stageX, stageY
         case typeID = "type"
         case modeID = "mode"
     }
@@ -161,6 +169,8 @@ public struct Fixture: Codable, Equatable {
         universe = try c.decode(Int.self, forKey: .universe)
         address = try c.decode(Int.self, forKey: .address)
         neverMoveInBlack = try c.decodeIfPresent(Bool.self, forKey: .neverMoveInBlack) ?? false
+        stageX = try c.decodeIfPresent(Double.self, forKey: .stageX)
+        stageY = try c.decodeIfPresent(Double.self, forKey: .stageY)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -172,6 +182,8 @@ public struct Fixture: Codable, Equatable {
         try c.encode(universe, forKey: .universe)
         try c.encode(address, forKey: .address)
         try c.encode(neverMoveInBlack, forKey: .neverMoveInBlack)
+        try c.encodeIfPresent(stageX, forKey: .stageX)
+        try c.encodeIfPresent(stageY, forKey: .stageY)
     }
 }
 
@@ -577,6 +589,25 @@ public struct MIDIBinding: Codable, Equatable {
     }
 }
 
+public enum OutputProtocol: String, Codable, Equatable, CaseIterable {
+    case loopback
+    case artnet
+    case sacn
+}
+
+/// One show universe routed to one port on a 10-port node such as an ENTTEC Storm10.
+public struct StormPortMap: Codable, Equatable {
+    /// Show universe, 1-based.
+    public var universe: Int
+    /// Node port, 1...10. Port 1 is Art-Net port-address 0 when the show offset is -1, and sACN universe 1.
+    public var port: Int
+
+    public init(universe: Int, port: Int) {
+        self.universe = universe
+        self.port = port
+    }
+}
+
 public struct ShowSettings: Codable, Equatable {
     public var mibDelay: Double
     public var mibFade: Double
@@ -587,6 +618,17 @@ public struct ShowSettings: Codable, Equatable {
     public var artNetUniverseOffset: Int
     public var sacnPriority: Int
     public var sacnSourceName: String
+    /// Where the console sends DMX. Loopback keeps packets off the network.
+    public var outputProtocol: OutputProtocol
+    /// Unicast destination. Ignored for loopback and sACN multicast.
+    public var outputHost: String
+    public var sacnMulticast: Bool
+    /// UDP port the console listens on for OSC.
+    public var oscPort: Int
+    /// Explicit Storm10 (or similar) port routing. An empty list keeps show universe N on output universe N.
+    public var storm10: [StormPortMap]
+    /// Code asked for when a locked console is unlocked for programming.
+    public var adminCode: String
 
     public init(
         mibDelay: Double = 1,
@@ -595,7 +637,13 @@ public struct ShowSettings: Codable, Equatable {
         refreshHz: Double = 44,
         artNetUniverseOffset: Int = -1,
         sacnPriority: Int = 100,
-        sacnSourceName: String = "LightEngine"
+        sacnSourceName: String = "LightEngine",
+        outputProtocol: OutputProtocol = .loopback,
+        outputHost: String = "127.0.0.1",
+        sacnMulticast: Bool = false,
+        oscPort: Int = 8000,
+        storm10: [StormPortMap] = [],
+        adminCode: String = "2468"
     ) {
         self.mibDelay = mibDelay
         self.mibFade = mibFade
@@ -604,10 +652,17 @@ public struct ShowSettings: Codable, Equatable {
         self.artNetUniverseOffset = artNetUniverseOffset
         self.sacnPriority = sacnPriority
         self.sacnSourceName = sacnSourceName
+        self.outputProtocol = outputProtocol
+        self.outputHost = outputHost
+        self.sacnMulticast = sacnMulticast
+        self.oscPort = oscPort
+        self.storm10 = storm10
+        self.adminCode = adminCode
     }
 
     private enum CodingKeys: String, CodingKey {
         case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
+        case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode
     }
 
     public init(from decoder: Decoder) throws {
@@ -620,6 +675,12 @@ public struct ShowSettings: Codable, Equatable {
         artNetUniverseOffset = try c.decodeIfPresent(Int.self, forKey: .artNetUniverseOffset) ?? defaults.artNetUniverseOffset
         sacnPriority = try c.decodeIfPresent(Int.self, forKey: .sacnPriority) ?? defaults.sacnPriority
         sacnSourceName = try c.decodeIfPresent(String.self, forKey: .sacnSourceName) ?? defaults.sacnSourceName
+        outputProtocol = try c.decodeIfPresent(OutputProtocol.self, forKey: .outputProtocol) ?? defaults.outputProtocol
+        outputHost = try c.decodeIfPresent(String.self, forKey: .outputHost) ?? defaults.outputHost
+        sacnMulticast = try c.decodeIfPresent(Bool.self, forKey: .sacnMulticast) ?? defaults.sacnMulticast
+        oscPort = try c.decodeIfPresent(Int.self, forKey: .oscPort) ?? defaults.oscPort
+        storm10 = try c.decodeIfPresent([StormPortMap].self, forKey: .storm10) ?? []
+        adminCode = try c.decodeIfPresent(String.self, forKey: .adminCode) ?? defaults.adminCode
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -631,6 +692,12 @@ public struct ShowSettings: Codable, Equatable {
         try c.encode(artNetUniverseOffset, forKey: .artNetUniverseOffset)
         try c.encode(sacnPriority, forKey: .sacnPriority)
         try c.encode(sacnSourceName, forKey: .sacnSourceName)
+        try c.encode(outputProtocol, forKey: .outputProtocol)
+        try c.encode(outputHost, forKey: .outputHost)
+        try c.encode(sacnMulticast, forKey: .sacnMulticast)
+        try c.encode(oscPort, forKey: .oscPort)
+        try c.encode(storm10, forKey: .storm10)
+        try c.encode(adminCode, forKey: .adminCode)
     }
 }
 

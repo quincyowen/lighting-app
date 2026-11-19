@@ -1,0 +1,793 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import LightEngine
+
+enum ConsoleMode: String {
+    case design
+    case live
+}
+
+@MainActor
+final class ShowSession: ObservableObject {
+    @Published var show: Show
+    @Published var mode: ConsoleMode = .design
+    @Published var locked: Bool
+    @Published var snapshot: EngineSnapshot?
+    @Published var looks: [String: FixtureLook] = [:]
+    @Published var stack: [StackRow] = []
+    @Published var selectedFixtureIDs: Set<String> = []
+    @Published var selectedPlaybackID: String?
+    @Published var selectedCueID: String?
+    @Published var status = "Loopback"
+    @Published var learningText: String?
+    @Published var alertText: String?
+    @Published var showUnlock = false
+    @Published var fileLabel = "Unsaved"
+    @Published var programmerOn = false
+    @Published var midiSources = 0
+    @Published var oscStatus = "OSC off"
+
+    let persist: Bool
+    let exportDirectory: URL?
+    private let host: EngineHost
+    private var lastGood: Show
+    private var fileURL: URL?
+    private var saveItem: DispatchWorkItem?
+    private var rebuildItem: DispatchWorkItem?
+    private let midi = MIDIInput()
+    private let osc = OSCListener()
+    private var oscPort: Int
+    private static let lastPathKey = "lighting.lastShowPath"
+    private static let lockKey = "lighting.locked"
+
+    convenience init() {
+        let arguments = CommandLine.arguments
+        let export = Self.flagDirectory(arguments, name: "-export-screenshots")
+        if arguments.contains("-LightingSample") {
+            self.init(
+                show: ShowFile.loadSample(),
+                services: true,
+                persist: false,
+                locked: false,
+                fileURL: nil,
+                prime: true,
+                exportDirectory: export,
+                startLive: arguments.contains("-LightingLive")
+            )
+            return
+        }
+        if let path = UserDefaults.standard.string(forKey: Self.lastPathKey) {
+            let url = URL(fileURLWithPath: path)
+            if let show = try? Show.load(from: url) {
+                self.init(
+                    show: show,
+                    services: true,
+                    persist: true,
+                    locked: UserDefaults.standard.bool(forKey: Self.lockKey),
+                    fileURL: url,
+                    prime: false,
+                    exportDirectory: export,
+                    startLive: false
+                )
+                return
+            }
+        }
+        self.init(
+            show: ShowFile.loadSample(),
+            services: true,
+            persist: true,
+            locked: UserDefaults.standard.bool(forKey: Self.lockKey),
+            fileURL: nil,
+            prime: false,
+            exportDirectory: export,
+            startLive: false
+        )
+    }
+
+    init(show: Show, services: Bool, persist: Bool, locked: Bool, fileURL: URL?, prime: Bool, exportDirectory: URL?, startLive: Bool = false) {
+        var working = show
+        let host: EngineHost
+        do {
+            host = try EngineHost(show: working)
+        } catch {
+            working.settings.outputProtocol = .loopback
+            working.settings.sacnMulticast = false
+            host = try! EngineHost(show: working)
+        }
+        self.host = host
+        self.show = working
+        self.lastGood = working
+        self.persist = persist
+        self.locked = locked
+        self.fileURL = fileURL
+        self.exportDirectory = exportDirectory
+        self.oscPort = working.settings.oscPort
+        self.fileLabel = fileURL?.lastPathComponent ?? "Unsaved"
+        self.mode = startLive ? .live : .design
+        self.status = Self.outputSummary(working)
+        selectDefaults()
+        host.onFrame = { [weak self] frame in
+            self?.apply(frame)
+        }
+        if prime { host.primeOverlay() }
+        apply(host.currentFrame())
+        guard services else { return }
+        midi.onEvent = { [weak self] channel, note, velocity, noteOn in
+            Task { @MainActor in
+                self?.host.handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: noteOn)
+            }
+        }
+        midi.onSourcesChanged = { [weak self] count in
+            Task { @MainActor in self?.midiSources = count }
+        }
+        midi.start()
+        midiSources = midi.sourceCount
+        osc.onPacket = { [weak self] data in
+            Task { @MainActor in self?.host.handleOSC(data) }
+        }
+        osc.onState = { [weak self] text in
+            Task { @MainActor in self?.oscStatus = text }
+        }
+        osc.start(port: working.settings.oscPort)
+    }
+
+    deinit {
+        midi.stop()
+        osc.stop()
+    }
+
+    var playbackOrder: [String] { show.playbacks.map(\.id) }
+
+    var currentPage: Page? {
+        let pageID = snapshot?.page ?? show.pages.first?.id
+        return show.pages.first { $0.id == pageID } ?? show.pages.first
+    }
+
+    var pagePlaybacks: [Playback] {
+        guard let page = currentPage else { return show.playbacks }
+        let listed = page.playbackIDs.compactMap { id in show.playbacks.first { $0.id == id } }
+        return listed.isEmpty ? show.playbacks : listed
+    }
+
+    var selectedPlayback: Playback? {
+        show.playbacks.first { $0.id == selectedPlaybackID } ?? pagePlaybacks.first
+    }
+
+    func outlineColor(_ owner: String?) -> Color {
+        guard let owner else { return Color.white.opacity(0.25) }
+        return ConsoleTheme.playback(owner, order: playbackOrder)
+    }
+
+    func edit(_ body: (inout Show) -> Void) {
+        guard !locked else { return }
+        var copy = show
+        body(&copy)
+        // Text fields and steppers write their current value during layout.
+        // Publishing that again retriggers layout forever.
+        guard copy != show else { return }
+        show = copy
+        scheduleRebuild()
+        markDirty()
+    }
+
+    func moveFixture(_ id: String, x: Double, y: Double) {
+        guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
+        show.fixtures[index].stageX = min(1, max(0.02, x))
+        show.fixtures[index].stageY = min(1, max(0.02, y))
+        markDirty()
+    }
+
+    func toggleFixture(_ id: String, exclusive: Bool) {
+        if exclusive || !NSEvent.modifierFlags.contains(.command) {
+            selectedFixtureIDs = [id]
+        } else if selectedFixtureIDs.contains(id) {
+            selectedFixtureIDs.remove(id)
+        } else {
+            selectedFixtureIDs.insert(id)
+        }
+    }
+
+    func setLevel(attribute: String, value: Double) {
+        guard !locked else { return }
+        host.setProgrammer(fixtures: selectedFixtureIDs, attribute: attribute, value: value)
+        publishNow()
+    }
+
+    func displayedLevel(fixture: String, attribute: String) -> Double {
+        host.level(fixture: fixture, attribute: attribute) ?? 0
+    }
+
+    func clearProgrammer() {
+        host.clearProgrammer()
+        publishNow()
+    }
+
+    func storeIntoSelectedCue() {
+        guard !locked else { return }
+        guard let cueID = selectedCueID ?? selectedPlayback?.cueIDs.first else {
+            alertText = "Select a cue to store into."
+            return
+        }
+        do {
+            let updated = try host.store(selection: selectedFixtureIDs, cueID: cueID, into: show)
+            show = updated
+            lastGood = updated
+            markDirty()
+            publishNow()
+            status = "Stored into \(cueID)"
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func importPersonalities(data: Data, table: Bool) {
+        guard !locked else { return }
+        do {
+            var type = try table ? FixtureImport.lightkeyTable(data) : FixtureImport.openFixtureLibrary(data)
+            var copy = show
+            type.id = FixtureMath.uniqueID(type.id, taken: Set(copy.fixtureTypes.map(\.id)))
+            copy.fixtureTypes.append(type)
+            try host.install(copy)
+            show = copy
+            lastGood = copy
+            markDirty()
+            status = "Imported \(type.name)"
+            publishNow()
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func addFixtures(typeID: String, modeID: String, name: String, count: Int, universe: Int, address: Int) {
+        guard !locked else { return }
+        do {
+            guard let type = show.fixtureTypes.first(where: { $0.id == typeID }),
+                  let mode = type.modes.first(where: { $0.id == modeID }) else {
+                throw LightError("Choose a fixture type and mode")
+            }
+            let placed = FixtureMath.place(
+                count: max(1, count),
+                footprint: FixtureMath.footprint(mode),
+                universe: universe,
+                address: address,
+                show: show
+            )
+            guard placed.count == max(1, count) else { throw LightError("Not enough free DMX addresses") }
+            var copy = show
+            var taken = Set(copy.fixtures.map(\.id))
+            var ids: [String] = []
+            let total = max(1, count)
+            for (offset, spot) in placed.enumerated() {
+                let label = total == 1 ? (name.isEmpty ? type.name : name) : "\(name.isEmpty ? type.name : name) \(offset + 1)"
+                let id = FixtureMath.uniqueID(label, taken: taken)
+                taken.insert(id)
+                ids.append(id)
+                copy.fixtures.append(Fixture(
+                    id: id,
+                    name: label,
+                    typeID: typeID,
+                    modeID: modeID,
+                    universe: spot.universe,
+                    address: spot.address
+                ))
+            }
+            try host.install(copy)
+            show = copy
+            lastGood = copy
+            selectedFixtureIDs = Set(ids)
+            markDirty()
+            status = "Patched \(ids.count) fixture\(ids.count == 1 ? "" : "s")"
+            publishNow()
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func deleteSelectedFixtures() {
+        guard !locked, !selectedFixtureIDs.isEmpty else { return }
+        let ids = selectedFixtureIDs
+        var copy = show
+        copy.fixtures.removeAll { ids.contains($0.id) }
+        for index in copy.groups.indices {
+            copy.groups[index].fixtureIDs.removeAll { ids.contains($0) }
+        }
+        for index in copy.presets.indices {
+            for id in ids { copy.presets[index].fixtureValues.removeValue(forKey: id) }
+        }
+        for index in copy.cues.indices {
+            for id in ids { copy.cues[index].fixtureValues.removeValue(forKey: id) }
+            copy.cues[index].blackoutWhileMoving.removeAll { ids.contains($0) }
+        }
+        selectedFixtureIDs.removeAll()
+        replace(copy)
+    }
+
+    func addGroup() {
+        guard !locked else { return }
+        var copy = show
+        let id = FixtureMath.uniqueID("group", taken: Set(copy.groups.map(\.id)))
+        copy.groups.append(Group(id: id, name: "Group \(copy.groups.count + 1)", fixtureIDs: Array(selectedFixtureIDs)))
+        replace(copy)
+    }
+
+    func deleteGroup(_ id: String) {
+        guard !locked else { return }
+        var copy = show
+        copy.groups.removeAll { $0.id == id }
+        for index in copy.cues.indices {
+            copy.cues[index].groupValues.removeValue(forKey: id)
+            if copy.cues[index].fullRigGroup == id { copy.cues[index].fullRigGroup = nil }
+        }
+        for index in copy.presets.indices {
+            copy.presets[index].groupValues.removeValue(forKey: id)
+        }
+        replace(copy)
+    }
+
+    func storePreset() {
+        guard !locked else { return }
+        var values: [String: [String: CueCell]] = [:]
+        let ids = selectedFixtureIDs.isEmpty ? Set(show.fixtures.map(\.id)) : selectedFixtureIDs
+        for fixture in show.fixtures where ids.contains(fixture.id) {
+            for channel in FixtureMath.channels(of: fixture, in: show) where !channel.gap {
+                let value = host.level(fixture: fixture.id, attribute: channel.attribute) ?? channel.defaultValue
+                values[fixture.id, default: [:]][channel.attribute] = CueCell(value: value)
+            }
+        }
+        var copy = show
+        let id = FixtureMath.uniqueID("preset", taken: Set(copy.presets.map(\.id)))
+        copy.presets.append(Preset(id: id, name: "Preset \(copy.presets.count + 1)", fixtureValues: values))
+        replace(copy)
+        status = "Stored preset"
+    }
+
+    func applyPreset(_ id: String) {
+        guard !locked, let preset = show.presets.first(where: { $0.id == id }) else { return }
+        var resolved: [String: [String: CueCell]] = [:]
+        for (groupID, attributes) in preset.groupValues {
+            let members = show.groups.first { $0.id == groupID }?.fixtureIDs ?? []
+            for member in members {
+                for (attribute, cell) in attributes { resolved[member, default: [:]][attribute] = cell }
+            }
+        }
+        for (fixtureID, attributes) in preset.fixtureValues {
+            for (attribute, cell) in attributes { resolved[fixtureID, default: [:]][attribute] = cell }
+        }
+        let limit = selectedFixtureIDs
+        for (fixtureID, attributes) in resolved where limit.isEmpty || limit.contains(fixtureID) {
+            for (attribute, cell) in attributes where !cell.release {
+                host.setProgrammer(fixtures: [fixtureID], attribute: attribute, value: cell.value)
+            }
+        }
+        publishNow()
+    }
+
+    func deletePreset(_ id: String) {
+        guard !locked else { return }
+        var copy = show
+        copy.presets.removeAll { $0.id == id }
+        for index in copy.cues.indices {
+            copy.cues[index].presets.removeAll { $0 == id }
+        }
+        replace(copy)
+    }
+
+    func addCueList() {
+        guard !locked else { return }
+        var copy = show
+        let cueID = FixtureMath.uniqueID("cue", taken: Set(copy.cues.map(\.id)))
+        copy.cues.append(Cue(id: cueID, name: "Cue 1"))
+        let playbackID = FixtureMath.uniqueID("list", taken: Set(copy.playbacks.map(\.id)))
+        let priority = min(999_999, (copy.playbacks.map(\.priority).max() ?? 0) + 10)
+        copy.playbacks.append(Playback(
+            id: playbackID,
+            name: "Cue list \(copy.playbacks.count + 1)",
+            priority: priority,
+            cueIDs: [cueID],
+            button: .go
+        ))
+        if copy.pages.isEmpty {
+            copy.pages = [Page(id: 1, name: "Main", playbackIDs: [playbackID])]
+        } else {
+            let pageID = snapshot?.page ?? copy.pages[0].id
+            if let index = copy.pages.firstIndex(where: { $0.id == pageID }) {
+                copy.pages[index].playbackIDs.append(playbackID)
+            }
+        }
+        selectedPlaybackID = playbackID
+        selectedCueID = cueID
+        replace(copy)
+    }
+
+    func addCue() {
+        guard !locked, let playbackID = selectedPlayback?.id,
+              let index = show.playbacks.firstIndex(where: { $0.id == playbackID }) else { return }
+        var copy = show
+        let cueID = FixtureMath.uniqueID("cue", taken: Set(copy.cues.map(\.id)))
+        let number = copy.playbacks[index].cueIDs.count + 1
+        copy.cues.append(Cue(id: cueID, name: "Cue \(number)"))
+        copy.playbacks[index].cueIDs.append(cueID)
+        selectedCueID = cueID
+        replace(copy)
+    }
+
+    func deleteSelectedCue() {
+        guard !locked, let cueID = selectedCueID else { return }
+        var copy = show
+        for index in copy.playbacks.indices {
+            copy.playbacks[index].cueIDs.removeAll { $0 == cueID }
+        }
+        if copy.playbacks.contains(where: { $0.cueIDs.isEmpty }) {
+            alertText = "A cue list has to keep at least one cue. Delete the list instead."
+            return
+        }
+        copy.cues.removeAll { $0.id == cueID }
+        selectedCueID = copy.playbacks.first { $0.id == selectedPlaybackID }?.cueIDs.first
+        replace(copy)
+    }
+
+    func deleteSelectedPlayback() {
+        guard !locked, let playbackID = selectedPlaybackID else { return }
+        var copy = show
+        let removedCues = copy.playbacks.first { $0.id == playbackID }?.cueIDs ?? []
+        copy.playbacks.removeAll { $0.id == playbackID }
+        let stillUsed = Set(copy.playbacks.flatMap(\.cueIDs))
+        copy.cues.removeAll { removedCues.contains($0.id) && !stillUsed.contains($0.id) }
+        for index in copy.pages.indices {
+            copy.pages[index].playbackIDs.removeAll { $0 == playbackID }
+        }
+        copy.midi.removeAll { $0.playbackID == playbackID }
+        selectedPlaybackID = copy.playbacks.first?.id
+        selectedCueID = selectedPlaybackID.flatMap { id in copy.playbacks.first { $0.id == id }?.cueIDs.first }
+        host.setMIDI(copy.midi)
+        replace(copy)
+    }
+
+    func updateCue(_ id: String, _ body: (inout Cue) -> Void) {
+        guard let index = show.cues.firstIndex(where: { $0.id == id }) else { return }
+        edit { show in body(&show.cues[index]) }
+    }
+
+    func updatePlayback(_ id: String, _ body: (inout Playback) -> Void) {
+        guard let index = show.playbacks.firstIndex(where: { $0.id == id }) else { return }
+        edit { show in body(&show.playbacks[index]) }
+    }
+
+    func updateFixture(_ id: String, _ body: (inout Fixture) -> Void) {
+        guard let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
+        edit { show in body(&show.fixtures[index]) }
+    }
+
+    func toggleBlackoutWhileMoving(fixture: String, cue: String) {
+        updateCue(cue) { cue in
+            if let index = cue.blackoutWhileMoving.firstIndex(of: fixture) {
+                cue.blackoutWhileMoving.remove(at: index)
+            } else {
+                cue.blackoutWhileMoving.append(fixture)
+            }
+        }
+    }
+
+    func go(_ id: String? = nil) {
+        guard let id = id ?? selectedPlayback?.id else { return }
+        perform { try $0.go(id) }
+    }
+
+    func back(_ id: String? = nil) {
+        guard let id = id ?? selectedPlayback?.id else { return }
+        perform { try $0.back(id) }
+    }
+
+    func goto(_ id: String, cue: Int) {
+        perform { try $0.goto(id, cue: cue) }
+    }
+
+    func release(_ id: String) {
+        perform { try $0.release(id) }
+    }
+
+    func press(_ id: String, down: Bool) {
+        perform { try $0.press(id, down: down) }
+    }
+
+    func setFader(_ id: String, _ value: Double) {
+        let clamped = min(1, max(0, value))
+        host.setFader(id, clamped)
+        if let index = show.playbacks.firstIndex(where: { $0.id == id }) {
+            show.playbacks[index].fader = clamped
+        }
+        markDirty()
+        publishNow()
+    }
+
+    func setGrandMaster(_ value: Double) {
+        host.command { $0.setGrandMaster(value) }
+        publishNow()
+    }
+
+    func toggleBlackout() {
+        let on = !(snapshot?.blackout ?? false)
+        host.command { $0.setBlackout(on) }
+        publishNow()
+    }
+
+    func setPage(_ id: Int) {
+        perform { try $0.setPage(id) }
+    }
+
+    func goCue(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        perform { try $0.goCue(named: trimmed) }
+    }
+
+    func learn(action: MIDIAction, playback: String? = nil, cue: String? = nil) {
+        guard !locked else { return }
+        host.learn(MIDILearn(action: action, playbackID: playback, cueName: cue))
+        publishNow()
+    }
+
+    func cancelLearn() {
+        host.cancelLearn()
+        publishNow()
+    }
+
+    func deleteMIDI(at offsets: IndexSet) {
+        guard !locked else { return }
+        var bindings = show.midi
+        for index in offsets.sorted(by: >) where bindings.indices.contains(index) {
+            bindings.remove(at: index)
+        }
+        show.midi = bindings
+        host.setMIDI(bindings)
+        markDirty()
+        publishNow()
+    }
+
+    func applySettings(_ settings: ShowSettings) {
+        guard !locked else { return }
+        var copy = show
+        copy.settings = settings
+        let previousPort = oscPort
+        replace(copy)
+        if copy.settings.oscPort != previousPort {
+            oscPort = copy.settings.oscPort
+            osc.start(port: oscPort)
+        }
+    }
+
+    func lock() {
+        locked = true
+        UserDefaults.standard.set(true, forKey: Self.lockKey)
+        host.clearProgrammer()
+        publishNow()
+        status = "Locked. Volunteers can run the show."
+    }
+
+    func unlock(code: String) {
+        guard code == show.settings.adminCode else {
+            alertText = "That admin code does not match this show."
+            return
+        }
+        locked = false
+        showUnlock = false
+        UserDefaults.standard.set(false, forKey: Self.lockKey)
+        status = "Programming unlocked."
+    }
+
+    func newShow() {
+        let fresh = Show(
+            name: "Untitled Show",
+            fixtureTypes: [],
+            fixtures: [],
+            cues: [],
+            playbacks: [],
+            pages: [Page(id: 1, name: "Main", playbackIDs: [])]
+        )
+        do {
+            try host.install(fresh)
+            show = fresh
+            lastGood = fresh
+            fileURL = nil
+            fileLabel = "Unsaved"
+            selectedFixtureIDs = []
+            selectedPlaybackID = nil
+            selectedCueID = nil
+            markDirty()
+            publishNow()
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func openShow() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(url: url)
+    }
+
+    func open(url: URL) {
+        do {
+            let loaded = try Show.load(from: url)
+            try host.install(loaded)
+            show = loaded
+            lastGood = loaded
+            fileURL = url
+            fileLabel = url.lastPathComponent
+            UserDefaults.standard.set(url.path, forKey: Self.lastPathKey)
+            selectDefaults()
+            oscPort = loaded.settings.oscPort
+            osc.start(port: oscPort)
+            status = "Opened \(url.lastPathComponent)"
+            publishNow()
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func save() {
+        if let fileURL {
+            write(to: fileURL)
+        } else {
+            saveAs()
+        }
+    }
+
+    func saveAs() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(slugFile(show.name)).json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        fileURL = url
+        fileLabel = url.lastPathComponent
+        UserDefaults.standard.set(url.path, forKey: Self.lastPathKey)
+        write(to: url)
+    }
+
+    func level(fixture: String, attribute: String) -> Double? {
+        host.level(fixture: fixture, attribute: attribute)
+    }
+
+    func owner(fixture: String, attribute: String) -> String? {
+        host.owner(fixture: fixture, attribute: attribute)
+    }
+
+    func advance(_ seconds: Double) {
+        host.advance(by: seconds)
+        publishNow()
+    }
+
+    func outputUniverses() -> [Int: [UInt8]] {
+        host.outputUniverses()
+    }
+
+    private func perform(_ body: (Engine) throws -> Void) {
+        do {
+            try host.command(body)
+        } catch {
+            alertText = "\(error)"
+        }
+        publishNow()
+    }
+
+    private func replace(_ copy: Show) {
+        guard !locked else { return }
+        do {
+            try host.install(copy)
+            show = copy
+            lastGood = copy
+            status = Self.outputSummary(copy)
+            markDirty()
+            publishNow()
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    private func scheduleRebuild() {
+        rebuildItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.commitRebuild() }
+        rebuildItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: item)
+    }
+
+    private func commitRebuild() {
+        do {
+            try host.install(show)
+            lastGood = show
+            status = Self.outputSummary(show)
+            if show.settings.oscPort != oscPort {
+                oscPort = show.settings.oscPort
+                osc.start(port: oscPort)
+            }
+            publishNow()
+        } catch {
+            show = lastGood
+            alertText = "\(error)"
+            publishNow()
+        }
+    }
+
+    private func publishNow() {
+        apply(host.currentFrame())
+    }
+
+    private func apply(_ frame: EngineHost.Frame) {
+        if snapshot != frame.snapshot { snapshot = frame.snapshot }
+        if looks != frame.looks { looks = frame.looks }
+        if stack != frame.stack { stack = frame.stack }
+        if programmerOn != frame.programmerOn { programmerOn = frame.programmerOn }
+        if learningText != frame.learning { learningText = frame.learning }
+        if let error = frame.outputError, !error.isEmpty, status != error {
+            status = error
+        }
+        if frame.midi != show.midi {
+            show.midi = frame.midi
+            if persist { markDirty() }
+        }
+    }
+
+    private func selectDefaults() {
+        if selectedFixtureIDs.isEmpty, let first = show.fixtures.first(where: { $0.id == "fw1" }) ?? show.fixtures.first {
+            selectedFixtureIDs = [first.id]
+        }
+        if selectedPlaybackID == nil {
+            selectedPlaybackID = show.playbacks.first { $0.button == .go }?.id ?? show.playbacks.first?.id
+        }
+        if selectedCueID == nil {
+            selectedCueID = selectedPlayback?.cueIDs.first
+        }
+    }
+
+    private func markDirty() {
+        guard persist else { return }
+        saveItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.autosave() }
+        saveItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: item)
+    }
+
+    private func autosave() {
+        guard persist else { return }
+        let url = fileURL ?? ShowFile.autosaveURL
+        write(to: url, quiet: fileURL == nil)
+        if fileURL == nil {
+            UserDefaults.standard.set(url.path, forKey: Self.lastPathKey)
+        }
+    }
+
+    private func write(to url: URL, quiet: Bool = false) {
+        do {
+            try ShowFile.write(show, to: url)
+            if !quiet { status = "Saved \(url.lastPathComponent)" }
+        } catch {
+            alertText = "Could not save: \(error)"
+        }
+    }
+
+    private func slugFile(_ text: String) -> String {
+        let slug = FixtureMath.slug(text)
+        return slug == "item" ? "show" : slug
+    }
+
+    private static func outputSummary(_ show: Show) -> String {
+        switch show.settings.outputProtocol {
+        case .loopback:
+            return "Output loopback — no network DMX"
+        case .artnet:
+            return "Art-Net \(show.settings.outputHost):\(ArtNet.port)"
+        case .sacn:
+            return show.settings.sacnMulticast ? "sACN multicast" : "sACN \(show.settings.outputHost):\(SACN.port)"
+        }
+    }
+
+    private static func flagDirectory(_ arguments: [String], name: String) -> URL? {
+        guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+    }
+}

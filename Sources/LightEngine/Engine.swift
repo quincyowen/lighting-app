@@ -73,7 +73,10 @@ public final class Engine {
     private var lastOwners: [FixtureAttribute: String] = [:]
     private var finalLevels: [FixtureAttribute: Double] = [:]
     private var hasRendered = false
-    private let programmerID = "@programmer"
+    /// Owner id for programmer values. The stage view draws this as its own outline.
+    public static let programmerOwnerID = "@programmer"
+    /// Owner id for parked attributes.
+    public static let parkOwnerID = "@park"
     private let programmerPriority = 1_000_000
 
     public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
@@ -339,6 +342,12 @@ public final class Engine {
         return finalLevels[FixtureAttribute(fixture: fixture, attribute: attribute)]
     }
 
+    /// Playback id that won this attribute, `programmerOwnerID`, `parkOwnerID`, or nil for the fixture default.
+    public func controllingPlayback(fixture: String, attribute: String) -> String? {
+        guard hasRendered else { return nil }
+        return lastOwners[FixtureAttribute(fixture: fixture, attribute: attribute)]
+    }
+
     public func dmx(universe: Int, address: Int) -> Int {
         guard address >= 1, address <= 512, let slots = universes[universe], address - 1 < slots.count else {
             return 0
@@ -372,6 +381,9 @@ public final class Engine {
         let merged = self.merged()
         lastPreSafety = merged.values
         lastOwners = merged.owners
+        for key in parked.keys {
+            lastOwners[key] = Self.parkOwnerID
+        }
         var levels = merged.values
         applyEffects(&levels)
         for (key, value) in parked {
@@ -463,10 +475,10 @@ public final class Engine {
                 values: values
             ))
         }
-        if programmerEnabled && excluding != programmerID {
+        if programmerEnabled && excluding != Self.programmerOwnerID {
             let values = programmerValues.mapValues { MergeValue(value: $0, releaseProgress: 0) }
             inputs.append(MergeInput(
-                id: programmerID,
+                id: Self.programmerOwnerID,
                 priority: programmerPriority,
                 serial: Int.max,
                 dimmerHTP: false,

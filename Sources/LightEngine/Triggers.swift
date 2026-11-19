@@ -64,6 +64,12 @@ public final class TriggerRouter {
         learning = nil
     }
 
+    /// Replaces the stored note map. Used when a show file is edited or reloaded.
+    public func setMIDI(_ bindings: [MIDIBinding]) {
+        midi = bindings
+        learning = nil
+    }
+
     public func commands(for event: MIDIEvent) -> [TriggerCommand] {
         if event.noteOn, let pending = learning {
             midi.removeAll { $0.channel == event.channel && $0.note == event.note }

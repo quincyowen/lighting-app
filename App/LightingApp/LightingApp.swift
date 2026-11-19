@@ -1,0 +1,179 @@
+import AppKit
+import SwiftUI
+
+@main
+struct LightingApp: App {
+    @StateObject private var session = ShowSession()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(session)
+        }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Show") { session.newShow() }
+                    .keyboardShortcut("n")
+                Button("Open…") { session.openShow() }
+                    .keyboardShortcut("o")
+                Button("Save") { session.save() }
+                    .keyboardShortcut("s")
+                Button("Save As…") { session.saveAs() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            CommandMenu("Show") {
+                Button(session.locked ? "Unlock Programming…" : "Lock for Volunteers") {
+                    if session.locked { session.showUnlock = true } else { session.lock() }
+                }
+                .keyboardShortcut("l")
+                Button("Clear Programmer") { session.clearProgrammer() }
+                Button("Cancel MIDI Learn") { session.cancelLearn() }
+            }
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var session: ShowSession
+    @State private var unlockCode = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Group {
+                if session.mode == .design {
+                    DesignView()
+                } else {
+                    LiveView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            statusBar
+        }
+        .frame(minWidth: 1180, minHeight: 740)
+        .background(ConsoleTheme.background)
+        .foregroundStyle(ConsoleTheme.text)
+        .preferredColorScheme(.dark)
+        .alert("Lighting", isPresented: alertShown) {
+            Button("OK", role: .cancel) { session.alertText = nil }
+        } message: {
+            Text(session.alertText ?? "")
+        }
+        .sheet(isPresented: $session.showUnlock) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Admin unlock").font(.title3.weight(.semibold))
+                Text("Volunteers stay on the live controls. Enter the show's admin code to program.")
+                    .foregroundStyle(ConsoleTheme.secondary)
+                SecureField("Admin code", text: $unlockCode)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { session.unlock(code: unlockCode) }
+                HStack {
+                    Button("Cancel") { session.showUnlock = false }
+                    Spacer()
+                    Button("Unlock") { session.unlock(code: unlockCode) }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier(AX.unlock)
+                }
+            }
+            .padding(20)
+            .frame(width: 380)
+        }
+        .onAppear {
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) ?? NSApp.windows.first else { return }
+                if window.frame.width < 1200 {
+                    window.setContentSize(NSSize(width: 1440, height: 900))
+                    window.center()
+                }
+                window.makeKeyAndOrderFront(nil)
+            }
+            guard let directory = session.exportDirectory else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                exportShots(to: directory)
+            }
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 12) {
+            TextField("Show", text: showName)
+                .textFieldStyle(.plain)
+                .font(.headline)
+                .frame(maxWidth: 240)
+                .disabled(session.locked)
+            Text(session.fileLabel)
+                .font(.caption)
+                .foregroundStyle(ConsoleTheme.secondary)
+            Spacer()
+            Button("Design") { session.mode = .design }
+                .buttonStyle(ConsoleChipStyle(selected: session.mode == .design))
+                .accessibilityIdentifier(AX.design)
+            Button("Live") { session.mode = .live }
+                .buttonStyle(ConsoleChipStyle(selected: session.mode == .live))
+                .accessibilityIdentifier(AX.live)
+            Button(session.locked ? "Unlock" : "Lock") {
+                if session.locked { session.showUnlock = true } else { session.lock() }
+            }
+            .buttonStyle(ConsoleChipStyle(selected: session.locked))
+            .accessibilityIdentifier(AX.lock)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(ConsoleTheme.panel)
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 16) {
+            Text(session.status)
+            Text(session.oscStatus)
+            Text(session.midiSources == 0 ? "MIDI waiting for a source" : "MIDI sources \(session.midiSources)")
+            if let learning = session.learningText {
+                Text(learning).foregroundStyle(ConsoleTheme.go)
+                Button("Cancel") { session.cancelLearn() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ConsoleTheme.secondary)
+            }
+            Spacer()
+            Text(session.programmerOn ? "Programmer live" : "Programmer clear")
+                .foregroundStyle(session.programmerOn ? ConsoleTheme.go : ConsoleTheme.secondary)
+        }
+        .font(.caption)
+        .foregroundStyle(ConsoleTheme.secondary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(ConsoleTheme.panel)
+    }
+
+    private var showName: Binding<String> {
+        Binding(
+            get: { session.show.name },
+            set: { value in session.edit { $0.name = value } }
+        )
+    }
+
+    private var alertShown: Binding<Bool> {
+        Binding(
+            get: { session.alertText != nil },
+            set: { shown in if !shown { session.alertText = nil } }
+        )
+    }
+
+    private func exportShots(to directory: URL) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        write(DesignView().environmentObject(session).frame(width: 1440, height: 900), to: directory.appendingPathComponent("design.png"))
+        write(LiveView().environmentObject(session).frame(width: 1440, height: 900), to: directory.appendingPathComponent("live.png"))
+    }
+
+    private func write<V: View>(_ view: V, to url: URL) {
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
+        renderer.proposedSize = ProposedViewSize(width: 1440, height: 900)
+        renderer.scale = 2
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: url)
+    }
+}

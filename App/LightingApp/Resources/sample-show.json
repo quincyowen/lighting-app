@@ -1,0 +1,177 @@
+{
+  "name": "Sample Venue",
+  "settings": {
+    "mibDelay": 1,
+    "mibFade": 3,
+    "mibThreshold": 0.02,
+    "refreshHz": 44,
+    "artNetUniverseOffset": -1,
+    "sacnPriority": 100,
+    "sacnSourceName": "LightEngine",
+    "outputProtocol": "loopback",
+    "outputHost": "127.0.0.1",
+    "sacnMulticast": false,
+    "oscPort": 8000,
+    "storm10": [
+      { "universe": 1, "port": 1 },
+      { "universe": 2, "port": 2 }
+    ],
+    "adminCode": "2468"
+  },
+  "fixtureTypes": [
+    {
+      "id": "rgb-par",
+      "name": "RGB Par",
+      "modes": [
+        {
+          "id": "4ch",
+          "name": "4 channel",
+          "channels": [
+            { "attribute": "dimmer", "kind": "intensity", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "red", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "green", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "blue", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dimmer",
+      "name": "Dimmer",
+      "modes": [
+        {
+          "id": "1ch",
+          "name": "1 channel",
+          "channels": [
+            { "attribute": "dimmer", "kind": "intensity", "resolution": "8", "fadeable": true, "defaultValue": 0 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "moving-head",
+      "name": "Moving Head",
+      "modes": [
+        {
+          "id": "standard",
+          "name": "Standard",
+          "channels": [
+            { "attribute": "dimmer", "kind": "intensity", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "pan", "kind": "position", "resolution": "16", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "tilt", "kind": "position", "resolution": "16", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "red", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "green", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "blue", "kind": "color", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "gobo", "kind": "gobo", "resolution": "8", "fadeable": false, "defaultValue": 0 },
+            { "attribute": "zoom", "kind": "beam", "resolution": "8", "fadeable": true, "defaultValue": 0 },
+            { "attribute": "blackoutMode", "kind": "control", "resolution": "8", "fadeable": false, "defaultValue": 0 }
+          ]
+        }
+      ]
+    }
+  ],
+  "fixtures": [
+    { "id": "fw1", "name": "Front Wash 1", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 1, "stageX": 0.28, "stageY": 0.78 },
+    { "id": "fw2", "name": "Front Wash 2", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 5, "stageX": 0.5, "stageY": 0.78 },
+    { "id": "fw3", "name": "Front Wash 3", "type": "rgb-par", "mode": "4ch", "universe": 1, "address": 9, "stageX": 0.72, "stageY": 0.78 },
+    { "id": "house1", "name": "House 1", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 20, "stageX": 0.38, "stageY": 0.52 },
+    { "id": "house2", "name": "House 2", "type": "dimmer", "mode": "1ch", "universe": 1, "address": 21, "stageX": 0.62, "stageY": 0.52 },
+    { "id": "mh1", "name": "Mover 1", "type": "moving-head", "mode": "standard", "universe": 2, "address": 1, "stageX": 0.34, "stageY": 0.22 },
+    { "id": "mh2", "name": "Mover 2", "type": "moving-head", "mode": "standard", "universe": 2, "address": 21, "stageX": 0.66, "stageY": 0.22 }
+  ],
+  "groups": [
+    { "id": "front-wash", "name": "Front Wash", "fixtures": ["fw1", "fw2", "fw3"] },
+    { "id": "house", "name": "House", "fixtures": ["house1", "house2"] },
+    { "id": "movers", "name": "Movers", "fixtures": ["mh1", "mh2"] }
+  ],
+  "presets": [
+    {
+      "id": "warm",
+      "name": "Warm White",
+      "groupValues": {
+        "front-wash": { "red": 1, "green": 0.8, "blue": 0.4 }
+      }
+    }
+  ],
+  "cues": [
+    {
+      "id": "house-look",
+      "name": "House Look",
+      "fullRig": true,
+      "fadeIn": 0,
+      "fadeOut": 0,
+      "presets": ["warm"],
+      "groupValues": {
+        "front-wash": { "dimmer": 0.5 },
+        "house": { "dimmer": 0.25 },
+        "movers": { "dimmer": 0, "pan": 0.5, "tilt": 0.4, "zoom": 0.2 }
+      }
+    },
+    {
+      "id": "chorus",
+      "name": "song-3/chorus",
+      "fadeIn": 3,
+      "fadeOut": 3,
+      "groupValues": {
+        "front-wash": { "dimmer": 1, "red": 0, "green": 0.1, "blue": 1 }
+      }
+    },
+    {
+      "id": "movers-home",
+      "name": "Movers Home",
+      "fadeIn": 0,
+      "groupValues": {
+        "movers": { "dimmer": 0, "pan": 0.2, "tilt": 0.3 }
+      }
+    },
+    {
+      "id": "movers-mark",
+      "name": "Movers Mark",
+      "fadeIn": 2,
+      "fadeOut": 2,
+      "groupValues": {
+        "movers": { "dimmer": 1, "pan": 0.8, "tilt": 0.7, "gobo": 0.4 }
+      }
+    }
+  ],
+  "playbacks": [
+    {
+      "id": "baseline",
+      "name": "Baseline",
+      "priority": 10,
+      "cues": ["house-look"],
+      "tracking": false,
+      "moveInBlack": false,
+      "activateAtStartup": true,
+      "fader": 1,
+      "faderMode": "master",
+      "button": "toggle"
+    },
+    {
+      "id": "overlay",
+      "name": "Front Overlay",
+      "priority": 50,
+      "cues": ["chorus"],
+      "tracking": false,
+      "moveInBlack": true,
+      "fader": 1,
+      "button": "flash"
+    },
+    {
+      "id": "movers",
+      "name": "Movers",
+      "priority": 30,
+      "cues": ["movers-home", "movers-mark"],
+      "tracking": false,
+      "moveInBlack": true,
+      "fader": 1,
+      "button": "go"
+    }
+  ],
+  "pages": [
+    { "id": 1, "name": "Main", "playbacks": ["baseline", "overlay", "movers"] }
+  ],
+  "midi": [
+    { "channel": 1, "note": 60, "action": "go", "playback": "overlay", "velocityIsFader": false }
+  ]
+}

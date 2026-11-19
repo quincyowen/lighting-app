@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
-*.xcodeproj
+# A SwiftPM-generated project at the repo root is disposable. The console project is tracked.
+/LightEngine.xcodeproj
 .DS_Store
 Package.resolved
