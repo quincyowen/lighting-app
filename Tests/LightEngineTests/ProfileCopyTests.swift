@@ -49,21 +49,59 @@ final class ProfileCopyTests: XCTestCase {
         XCTAssertEqual(again.modes[0].beams?.cells.count, 7)
     }
 
-    func testRepointOffersOnlyTheFixturesOnThatProfile() {
-        let source = FixtureTemplates.named("generic-led-bar")!
-        var types = [source]
-        let copy = ProfileCopy.addCopy(source, name: "", to: &types)
-        XCTAssertEqual(copy.name, "\(source.name) (Custom)")
+    func testUpdateKeepsAddressMatchesModeByNameAndUndoes() {
+        let source = FixtureType(id: "src", name: "Original", modes: [
+            FixtureMode(id: "old", name: "Wide", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ], origin: .imported)
+        let copy = FixtureType(id: "copy", name: "Original (Custom)", modes: [
+            FixtureMode(id: "renamed", name: "Wide", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ], origin: .custom, sourceID: source.id, sourceName: source.name)
         var fixtures = [
-            Fixture(id: "bar-1", typeID: source.id, modeID: "7cell", universe: 1, address: 1),
-            Fixture(id: "bar-2", typeID: source.id, modeID: "7cell", universe: 1, address: 30),
-            Fixture(id: "par", typeID: "par-rgb", modeID: "standard", universe: 1, address: 60),
+            Fixture(id: "a", name: "Front", typeID: source.id, modeID: "old", universe: 2, address: 11),
+            Fixture(id: "b", name: "Other", typeID: "par", modeID: "standard", universe: 1, address: 1),
         ]
-        let moved = ProfileCopy.repoint(&fixtures, from: source.id, to: copy.id)
-        XCTAssertEqual(moved, ["bar-1", "bar-2"])
-        XCTAssertEqual(fixtures.map(\.typeID), [copy.id, copy.id, "par-rgb"])
-        XCTAssertEqual(types[0].id, source.id)
-        XCTAssertEqual(types[0].modes[0].beams?.cells.count, 7)
+        let plan = ProfileCopy.plan(fixtures: fixtures, types: [source, copy], copy: copy)
+        XCTAssertEqual(ProfileCopy.updateQuestion(count: 1, original: "Original", edited: "Original (Custom)"), "Update the 1 fixture using Original to use Original (Custom)?")
+        XCTAssertTrue(plan.flags.isEmpty)
+        XCTAssertEqual(plan.assignments.map(\.modeID), ["renamed"])
+        let before = fixtures
+        ProfileCopy.apply(plan, to: &fixtures)
+        XCTAssertEqual(fixtures[0].typeID, "copy")
+        XCTAssertEqual(fixtures[0].modeID, "renamed")
+        XCTAssertEqual(fixtures[0].universe, 2)
+        XCTAssertEqual(fixtures[0].address, 11)
+        XCTAssertEqual(fixtures[1], before[1])
+        ProfileCopy.undo(plan, on: &fixtures)
+        XCTAssertEqual(fixtures, before)
+    }
+
+    func testChannelGrowthIsFlaggedBeforeThePatchChanges() {
+        let source = FixtureType(id: "src", name: "Bar", modes: [
+            FixtureMode(id: "m", name: "Cells", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ], origin: .imported)
+        let copy = FixtureType(id: "copy", name: "Bar (Custom)", modes: [
+            FixtureMode(id: "m2", name: "Cells", channels: [
+                ChannelDef(attribute: "dimmer", kind: .intensity),
+                ChannelDef(attribute: "red", kind: .color),
+                ChannelDef(attribute: "green", kind: .color),
+                ChannelDef(attribute: "blue", kind: .color),
+            ]),
+        ], origin: .custom, sourceID: source.id, sourceName: source.name)
+        let neighbor = FixtureType(id: "par", name: "Par", modes: [
+            FixtureMode(id: "standard", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ])
+        let fixtures = [
+            Fixture(id: "bar", name: "Bar 1", typeID: source.id, modeID: "m", universe: 1, address: 1),
+            Fixture(id: "room", name: "Room", typeID: "src", modeID: "m", universe: 1, address: 40),
+            Fixture(id: "par", name: "Special", typeID: "par", modeID: "standard", universe: 1, address: 3),
+        ]
+        let plan = ProfileCopy.plan(fixtures: fixtures, types: [source, copy, neighbor], copy: copy)
+        XCTAssertEqual(plan.flags.map(\.fixtureID), ["bar"])
+        XCTAssertEqual(plan.flags[0].fromChannels, 1)
+        XCTAssertEqual(plan.flags[0].toChannels, 4)
+        XCTAssertTrue(plan.flags[0].detail.contains("Special"))
+        XCTAssertEqual(fixtures[0].typeID, source.id)
+        XCTAssertFalse(plan.flags.contains { $0.fixtureID == "room" })
     }
 
     func testReimportLeavesTheOriginalIntact() {

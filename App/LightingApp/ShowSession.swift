@@ -3,6 +3,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 import LightEngine
 
+struct ProfileLeaveQuestion: Identifiable, Equatable {
+    var sourceID: String
+    var sourceName: String
+    var copyID: String
+    var copyName: String
+    var count: Int
+    var id: String { copyID }
+}
+
 enum ConsoleMode: String {
     case design
     case live
@@ -26,6 +35,14 @@ final class ShowSession: ObservableObject {
     @Published var fileLabel = "Unsaved"
     @Published var programmerOn = false
     @Published var userProfiles: [FixtureType] = []
+    @Published var profileLeaveQuestion: ProfileLeaveQuestion?
+    @Published var profileLeaveTitle = ""
+    @Published var profileFlagPrompt: String?
+    @Published var profileUpdateUndo: ProfileUpdatePlan?
+    var profileLeaveChoice: Bool?
+    var profileFlagChoice: Bool?
+    private var pendingProfileUpdate: ProfileUpdatePlan?
+    private var settledProfileCopies: Set<String> = []
     @Published var midiSources = 0
     @Published var oscStatus = "OSC off"
 
@@ -283,6 +300,7 @@ final class ShowSession: ObservableObject {
     }
 
     func saveProfile(_ type: FixtureType) {
+        settledProfileCopies.remove(type.id)
         guard !ProfileCopy.isReadOnly(type) else {
             alertText = ProfileCopy.editPrompt
             return
@@ -316,13 +334,73 @@ final class ShowSession: ObservableObject {
         return created
     }
 
-    func repointFixtures(from sourceID: String, to copyID: String) {
-        guard !locked else { return }
-        var moved: [String] = []
-        edit { show in
-            moved = ProfileCopy.repoint(&show.fixtures, from: sourceID, to: copyID)
+    func considerProfileUpdate(of copy: FixtureType) {
+        guard profileLeaveQuestion == nil, profileFlagPrompt == nil else { return }
+        guard copy.origin == .custom, let sourceID = copy.sourceID else { return }
+        guard !settledProfileCopies.contains(copy.id) else { return }
+        let count = show.fixtures.filter { $0.typeID == sourceID }.count
+        guard count > 0 else { return }
+        let sourceName = copy.sourceName ?? show.fixtureTypes.first { $0.id == sourceID }?.name ?? sourceID
+        profileLeaveTitle = ProfileCopy.updateQuestion(count: count, original: sourceName, edited: copy.name)
+        profileLeaveQuestion = ProfileLeaveQuestion(
+            sourceID: sourceID,
+            sourceName: sourceName,
+            copyID: copy.id,
+            copyName: copy.name,
+            count: count
+        )
+    }
+
+    func settleProfileLeave() {
+        let yes = profileLeaveChoice ?? false
+        profileLeaveChoice = nil
+        guard let question = profileLeaveQuestion else { return }
+        profileLeaveQuestion = nil
+        guard yes, let copy = show.fixtureTypes.first(where: { $0.id == question.copyID }) else {
+            settledProfileCopies.insert(question.copyID)
+            return
         }
-        status = moved.isEmpty ? "No fixtures were using that profile" : "Re-pointed \(moved.count) fixtures"
+        let plan = ProfileCopy.plan(fixtures: show.fixtures, types: show.fixtureTypes, copy: copy)
+        if plan.flags.isEmpty {
+            if commitProfileUpdate(plan) { settledProfileCopies.insert(question.copyID) }
+        } else {
+            pendingProfileUpdate = plan
+            profileFlagPrompt = ProfileCopy.flagSummary(plan.flags)
+        }
+    }
+
+    func settleProfileFlags() {
+        let yes = profileFlagChoice ?? false
+        profileFlagChoice = nil
+        let plan = pendingProfileUpdate
+        pendingProfileUpdate = nil
+        profileFlagPrompt = nil
+        guard let plan else { return }
+        if yes {
+            if commitProfileUpdate(plan) { settledProfileCopies.insert(plan.copyID) }
+        } else {
+            settledProfileCopies.insert(plan.copyID)
+        }
+    }
+
+    func undoProfileUpdate() {
+        guard let plan = profileUpdateUndo else { return }
+        var copy = show
+        ProfileCopy.undo(plan, on: &copy.fixtures)
+        guard replace(copy) else { return }
+        profileUpdateUndo = nil
+        settledProfileCopies.remove(plan.copyID)
+        status = "Restored fixtures to \(plan.sourceName)"
+    }
+
+    @discardableResult
+    private func commitProfileUpdate(_ plan: ProfileUpdatePlan) -> Bool {
+        var copy = show
+        ProfileCopy.apply(plan, to: &copy.fixtures)
+        guard replace(copy) else { return false }
+        profileUpdateUndo = plan
+        status = "Updated \(plan.assignments.count) fixtures to \(plan.copyName)"
+        return true
     }
 
     func addProfileToShow(_ type: FixtureType) {
@@ -833,8 +911,9 @@ final class ShowSession: ObservableObject {
         publishNow()
     }
 
-    private func replace(_ copy: Show) {
-        guard !locked else { return }
+    @discardableResult
+    private func replace(_ copy: Show) -> Bool {
+        guard !locked else { return false }
         do {
             try host.install(copy)
             show = copy
@@ -842,8 +921,10 @@ final class ShowSession: ObservableObject {
             status = Self.outputSummary(copy)
             markDirty()
             publishNow()
+            return true
         } catch {
             alertText = "\(error)"
+            return false
         }
     }
 

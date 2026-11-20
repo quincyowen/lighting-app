@@ -1,5 +1,32 @@
 import Foundation
 
+public struct ProfileAddressFlag: Equatable, Identifiable {
+    public var fixtureID: String
+    public var fixtureName: String
+    public var universe: Int
+    public var address: Int
+    public var fromChannels: Int
+    public var toChannels: Int
+    public var detail: String
+
+    public var id: String { fixtureID }
+}
+
+public struct ProfileUpdatePlan: Equatable {
+    public struct Assignment: Equatable {
+        public var fixtureID: String
+        public var typeID: String
+        public var modeID: String
+    }
+
+    public var copyID: String
+    public var copyName: String
+    public var sourceName: String
+    public var assignments: [Assignment]
+    public var previous: [Assignment]
+    public var flags: [ProfileAddressFlag]
+}
+
 /// Read-only profiles stay as they were imported or shipped. Editing one means
 /// duplicating the whole personality into a custom copy.
 public enum ProfileCopy {
@@ -63,15 +90,119 @@ public enum ProfileCopy {
         types[index] = stored
     }
 
-    /// Point fixtures that use `sourceID` at `copyID`. Other fixtures stay put.
-    @discardableResult
-    public static func repoint(_ fixtures: inout [Fixture], from sourceID: String, to copyID: String) -> [String] {
-        var moved: [String] = []
-        for index in fixtures.indices where fixtures[index].typeID == sourceID {
-            fixtures[index].typeID = copyID
-            moved.append(fixtures[index].id)
+    public static func updateQuestion(count: Int, original: String, edited: String) -> String {
+        let noun = count == 1 ? "fixture" : "fixtures"
+        return "Update the \(count) \(noun) using \(original) to use \(edited)?"
+    }
+
+    /// Describes a re-patch that keeps universe and address, matches modes by name, and lists address overlaps.
+    public static func plan(fixtures: [Fixture], types: [FixtureType], copy: FixtureType) -> ProfileUpdatePlan {
+        let sourceID = copy.sourceID ?? ""
+        let source = types.first { $0.id == sourceID }
+        var assignments: [ProfileUpdatePlan.Assignment] = []
+        var previous: [ProfileUpdatePlan.Assignment] = []
+        var chosen: [String: FixtureMode] = [:]
+        for fixture in fixtures where fixture.typeID == sourceID {
+            guard let mode = matchingMode(fixture, source: source, copy: copy) else { continue }
+            chosen[fixture.id] = mode
+            previous.append(ProfileUpdatePlan.Assignment(fixtureID: fixture.id, typeID: fixture.typeID, modeID: fixture.modeID))
+            assignments.append(ProfileUpdatePlan.Assignment(fixtureID: fixture.id, typeID: copy.id, modeID: mode.id))
         }
-        return moved
+        let flags = addressFlags(fixtures: fixtures, types: types, source: source, chosen: chosen)
+        return ProfileUpdatePlan(
+            copyID: copy.id,
+            copyName: copy.name,
+            sourceName: copy.sourceName ?? source?.name ?? sourceID,
+            assignments: assignments,
+            previous: previous,
+            flags: flags
+        )
+    }
+
+    public static func apply(_ plan: ProfileUpdatePlan, to fixtures: inout [Fixture]) {
+        let byID = Dictionary(uniqueKeysWithValues: plan.assignments.map { ($0.fixtureID, $0) })
+        for index in fixtures.indices {
+            guard let assignment = byID[fixtures[index].id] else { continue }
+            fixtures[index].typeID = assignment.typeID
+            fixtures[index].modeID = assignment.modeID
+        }
+    }
+
+    public static func undo(_ plan: ProfileUpdatePlan, on fixtures: inout [Fixture]) {
+        let byID = Dictionary(uniqueKeysWithValues: plan.previous.map { ($0.fixtureID, $0) })
+        for index in fixtures.indices {
+            guard let assignment = byID[fixtures[index].id] else { continue }
+            fixtures[index].typeID = assignment.typeID
+            fixtures[index].modeID = assignment.modeID
+        }
+    }
+
+    public static func flagSummary(_ flags: [ProfileAddressFlag]) -> String {
+        flags.map(\.detail).joined(separator: "\n")
+    }
+
+    private static func matchingMode(_ fixture: Fixture, source: FixtureType?, copy: FixtureType) -> FixtureMode? {
+        let sourceMode = source?.modes.first { $0.id == fixture.modeID }
+        if let name = sourceMode?.name,
+           let match = copy.modes.first(where: { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }) {
+            return match
+        }
+        if let match = copy.modes.first(where: { $0.id == fixture.modeID }) {
+            return match
+        }
+        return copy.modes.first
+    }
+
+    private static func addressFlags(
+        fixtures: [Fixture],
+        types: [FixtureType],
+        source: FixtureType?,
+        chosen: [String: FixtureMode]
+    ) -> [ProfileAddressFlag] {
+        func slots(for fixture: Fixture) -> Int? {
+            if let mode = chosen[fixture.id] { return footprint(mode) }
+            guard let type = types.first(where: { $0.id == fixture.typeID }),
+                  let mode = type.modes.first(where: { $0.id == fixture.modeID }) else { return nil }
+            return footprint(mode)
+        }
+        var flags: [ProfileAddressFlag] = []
+        for fixture in fixtures {
+            guard let newMode = chosen[fixture.id] else { continue }
+            let sourceMode = source?.modes.first { $0.id == fixture.modeID }
+            let oldSlots = sourceMode.map(footprint) ?? slots(for: fixture) ?? footprint(newMode)
+            let newSlots = footprint(newMode)
+            guard newSlots != oldSlots else { continue }
+            let end = fixture.address + newSlots - 1
+            let overlap = fixtures.first { other in
+                other.id != fixture.id && other.universe == fixture.universe && rangesOverlap(
+                    fixture.address, end,
+                    other.address, other.address + (slots(for: other) ?? 1) - 1
+                )
+            }
+            let pastEnd = end > 512
+            guard overlap != nil || pastEnd else { continue }
+            let why = pastEnd
+                ? "runs past address 512"
+                : "overlaps \(overlap?.name ?? overlap?.id ?? "another fixture")"
+            flags.append(ProfileAddressFlag(
+                fixtureID: fixture.id,
+                fixtureName: fixture.name,
+                universe: fixture.universe,
+                address: fixture.address,
+                fromChannels: oldSlots,
+                toChannels: newSlots,
+                detail: "\(fixture.name) at \(fixture.universe).\(fixture.address) changed from \(oldSlots) to \(newSlots) DMX channels and \(why)."
+            ))
+        }
+        return flags
+    }
+
+    private static func footprint(_ mode: FixtureMode) -> Int {
+        mode.channels.reduce(0) { $0 + $1.resolution.footprint }
+    }
+
+    private static func rangesOverlap(_ start: Int, _ end: Int, _ otherStart: Int, _ otherEnd: Int) -> Bool {
+        start <= otherEnd && otherStart <= end
     }
 
     private static func uniqueID(_ base: String, taken: Set<String>) -> String {

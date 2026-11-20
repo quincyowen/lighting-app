@@ -9,14 +9,8 @@ struct ProfileStudio: View {
     @State private var modeIndex = 0
     @State private var channelIndex = 0
     @State private var message = ""
-    @State private var offerRepoint = false
-    @State private var repointSourceID = ""
 
     private var readOnly: Bool { ProfileCopy.isReadOnly(draft) }
-
-    private var patchedToSource: Int {
-        session.show.fixtures.filter { $0.typeID == repointSourceID }.count
-    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -25,6 +19,7 @@ struct ProfileStudio: View {
             editor
         }
         .background(ConsoleTheme.panel)
+        .onDisappear { finishEditing() }
     }
 
     private var library: some View {
@@ -101,16 +96,6 @@ struct ProfileStudio: View {
                 }
             }
             .padding(12)
-            .confirmationDialog(
-                "Re-point patched fixtures to \(draft.name)?",
-                isPresented: $offerRepoint,
-                titleVisibility: .visible
-            ) {
-                Button("Re-point \(patchedToSource) fixtures") {
-                    session.repointFixtures(from: repointSourceID, to: draft.id)
-                }
-                Button("Keep them on the original", role: .cancel) {}
-            }
         }
     }
 
@@ -321,10 +306,15 @@ struct ProfileStudio: View {
     }
 
     private func load(_ type: FixtureType) {
+        if type.id != draft.id { finishEditing() }
         draft = type
         modeIndex = 0
         channelIndex = 0
         message = ""
+    }
+
+    private func finishEditing() {
+        session.considerProfileUpdate(of: draft)
     }
 
     private func edit(_ type: FixtureType) {
@@ -334,9 +324,6 @@ struct ProfileStudio: View {
         }
         let created = session.makeCustomCopy(of: type)
         load(created)
-        guard session.show.fixtures.contains(where: { $0.typeID == type.id }) else { return }
-        repointSourceID = type.id
-        offerRepoint = true
     }
 
     private func commit() {

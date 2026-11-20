@@ -72,6 +72,16 @@ struct RootView: View {
         .background(ConsoleTheme.background)
         .foregroundStyle(ConsoleTheme.text)
         .preferredColorScheme(.dark)
+        .alert(session.profileLeaveTitle, isPresented: profileLeaveShown) {
+            Button("Yes") { session.profileLeaveChoice = true }
+            Button("No", role: .cancel) { session.profileLeaveChoice = false }
+        }
+        .alert("Channel count changed", isPresented: profileFlagShown) {
+            Button("Yes") { session.profileFlagChoice = true }
+            Button("No", role: .cancel) { session.profileFlagChoice = false }
+        } message: {
+            Text(session.profileFlagPrompt ?? "")
+        }
         .alert("Lighting", isPresented: alertShown) {
             Button("OK", role: .cancel) { session.alertText = nil }
         } message: {
@@ -145,6 +155,10 @@ struct RootView: View {
     private var statusBar: some View {
         HStack(spacing: 16) {
             Text(session.status)
+            if session.profileUpdateUndo != nil {
+                Button("Undo") { session.undoProfileUpdate() }
+                    .buttonStyle(.plain)
+            }
             Text(session.oscStatus)
             Text(session.midiSources == 0 ? "MIDI waiting for a source" : "MIDI sources \(session.midiSources)")
             if let learning = session.learningText {
@@ -168,6 +182,26 @@ struct RootView: View {
         Binding(
             get: { session.show.name },
             set: { value in session.edit { $0.name = value } }
+        )
+    }
+
+    private var profileLeaveShown: Binding<Bool> {
+        Binding(
+            get: { session.profileLeaveQuestion != nil },
+            set: { shown in
+                guard !shown else { return }
+                DispatchQueue.main.async { session.settleProfileLeave() }
+            }
+        )
+    }
+
+    private var profileFlagShown: Binding<Bool> {
+        Binding(
+            get: { session.profileFlagPrompt != nil },
+            set: { shown in
+                guard !shown else { return }
+                DispatchQueue.main.async { session.settleProfileFlags() }
+            }
         )
     }
 
