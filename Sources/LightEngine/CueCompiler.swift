@@ -205,7 +205,7 @@ enum CueCompiler {
             guard let group = index.groups[groupID] else {
                 throw LightError("\(label) references unknown group \(groupID)")
             }
-            for fixtureID in group.fixtureIDs {
+            for fixtureID in GroupMath.orderedMembers(group, groups: index.groups) {
                 for (attribute, cell) in attributes {
                     let key = FixtureAttribute(fixture: fixtureID, attribute: attribute)
                     guard index.slots[key] != nil else { continue }

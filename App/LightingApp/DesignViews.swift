@@ -257,13 +257,41 @@ struct GroupList: View {
             ForEach(session.show.groups, id: \.id) { group in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
+                        Circle().fill(Color(hex: group.color)).frame(width: 10, height: 10)
                         TextField("Name", text: nameBinding(group.id))
+                        Button("Select") { session.selectGroup(group.id) }
                         Button("Delete") { session.deleteGroup(group.id) }
-                            .buttonStyle(ConsoleChipStyle(selected: false))
                     }
-                    Text("\(group.fixtureIDs.count) fixtures")
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+                    TextField("Color", text: colorBinding(group.id))
+                        .textFieldStyle(.roundedBorder)
+                    Text("\(group.fixtureIDs.count) fixtures, order kept")
                         .font(.caption)
                         .foregroundStyle(ConsoleTheme.secondary)
+                    Stepper("Grid \(group.grid?.columns ?? group.fixtureIDs.count) wide", value: columnsBinding(group.id), in: 1...64)
+                    HStack {
+                        Button("Dimmer full") { session.adjustGroup(group.id, attribute: "dimmer", change: .absolute(1)) }
+                        Button("Dimmer +10%") { session.adjustGroup(group.id, attribute: "dimmer", change: .relative(0.1)) }
+                        Button("Fan 0 to 1") { session.adjustGroup(group.id, attribute: "dimmer", change: .fan(from: 0, to: 1)) }
+                    }
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+                    if session.show.groups.count > 1 {
+                        Text("Inside this group").font(.caption2).foregroundStyle(ConsoleTheme.secondary)
+                        ForEach(session.show.groups.filter { $0.id != group.id }, id: \.id) { other in
+                            Toggle(other.name, isOn: childBinding(group.id, other.id))
+                                .toggleStyle(.checkbox)
+                        }
+                    }
+                    ForEach(group.fixtureIDs, id: \.self) { fixtureID in
+                        HStack {
+                            Text(session.show.fixtures.first { $0.id == fixtureID }?.name ?? fixtureID)
+                                .font(.caption)
+                            Spacer()
+                            Button("Up") { session.moveGroupMember(group.id, fixtureID, by: -1) }
+                            Button("Down") { session.moveGroupMember(group.id, fixtureID, by: 1) }
+                        }
+                        .buttonStyle(ConsoleChipStyle(selected: false))
+                    }
                     ForEach(session.show.fixtures, id: \.id) { fixture in
                         Toggle(fixture.name, isOn: memberBinding(group.id, fixture.id))
                             .toggleStyle(.checkbox)
@@ -282,6 +310,53 @@ struct GroupList: View {
                 session.edit { show in
                     guard let index = show.groups.firstIndex(where: { $0.id == id }) else { return }
                     show.groups[index].name = value
+                }
+            }
+        )
+    }
+
+    private func colorBinding(_ id: String) -> Binding<String> {
+        Binding(
+            get: { session.show.groups.first { $0.id == id }?.color ?? "" },
+            set: { value in
+                session.edit { show in
+                    guard let index = show.groups.firstIndex(where: { $0.id == id }) else { return }
+                    show.groups[index].color = value
+                }
+            }
+        )
+    }
+
+    private func columnsBinding(_ id: String) -> Binding<Int> {
+        Binding(
+            get: {
+                let group = session.show.groups.first { $0.id == id }
+                return max(1, group?.grid?.columns ?? group?.fixtureIDs.count ?? 1)
+            },
+            set: { value in
+                session.edit { show in
+                    guard let index = show.groups.firstIndex(where: { $0.id == id }) else { return }
+                    let count = show.groups[index].fixtureIDs.count
+                    let columns = max(1, value)
+                    show.groups[index].grid = GroupGrid(columns: columns, rows: max(1, Int((Double(count) / Double(columns)).rounded(.up))))
+                }
+            }
+        )
+    }
+
+    private func childBinding(_ groupID: String, _ childID: String) -> Binding<Bool> {
+        Binding(
+            get: { session.show.groups.first { $0.id == groupID }?.childGroupIDs.contains(childID) ?? false },
+            set: { on in
+                session.edit { show in
+                    guard let index = show.groups.firstIndex(where: { $0.id == groupID }) else { return }
+                    if on {
+                        if !show.groups[index].childGroupIDs.contains(childID) {
+                            show.groups[index].childGroupIDs.append(childID)
+                        }
+                    } else {
+                        show.groups[index].childGroupIDs.removeAll { $0 == childID }
+                    }
                 }
             }
         )
@@ -1163,6 +1238,18 @@ struct LinkEditor: View {
                     return copy
                 })
             }
+        )
+    }
+}
+
+private extension Color {
+    init(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let value = Int(cleaned, radix: 16) ?? 0x66aaee
+        self.init(
+            red: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255
         )
     }
 }

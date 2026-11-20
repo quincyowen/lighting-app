@@ -543,14 +543,40 @@ final class ShowSession: ObservableObject {
         guard !locked else { return }
         var copy = show
         let id = FixtureMath.uniqueID("group", taken: Set(copy.groups.map(\.id)))
-        copy.groups.append(Group(id: id, name: "Group \(copy.groups.count + 1)", fixtureIDs: Array(selectedFixtureIDs)))
+        let ordered = copy.fixtures.map(\.id).filter { selectedFixtureIDs.contains($0) }
+        copy.groups.append(Group(id: id, name: "Group \(copy.groups.count + 1)", fixtureIDs: ordered))
         replace(copy)
+    }
+
+    func moveGroupMember(_ groupID: String, _ fixtureID: String, by delta: Int) {
+        guard !locked else { return }
+        edit { show in
+            guard let index = show.groups.firstIndex(where: { $0.id == groupID }),
+                  let from = show.groups[index].fixtureIDs.firstIndex(of: fixtureID) else { return }
+            let to = from + delta
+            guard show.groups[index].fixtureIDs.indices.contains(to) else { return }
+            show.groups[index].fixtureIDs.swapAt(from, to)
+        }
+    }
+
+    func selectGroup(_ id: String) {
+        var members: [String] = []
+        host.command { members = $0.fixtures(inGroup: id) }
+        selectedFixtureIDs = Set(members)
+    }
+
+    func adjustGroup(_ id: String, attribute: String, change: GroupChange) {
+        guard !locked else { return }
+        perform { try $0.adjustGroup(id, attribute: attribute, change: change) }
     }
 
     func deleteGroup(_ id: String) {
         guard !locked else { return }
         var copy = show
         copy.groups.removeAll { $0.id == id }
+        for index in copy.groups.indices {
+            copy.groups[index].childGroupIDs.removeAll { $0 == id }
+        }
         for index in copy.cues.indices {
             copy.cues[index].groupValues.removeValue(forKey: id)
             if copy.cues[index].fullRigGroup == id { copy.cues[index].fullRigGroup = nil }
@@ -581,8 +607,10 @@ final class ShowSession: ObservableObject {
     func applyPreset(_ id: String) {
         guard !locked, let preset = show.presets.first(where: { $0.id == id }) else { return }
         var resolved: [String: [String: CueCell]] = [:]
+        let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
         for (groupID, attributes) in preset.groupValues {
-            let members = show.groups.first { $0.id == groupID }?.fixtureIDs ?? []
+            guard let group = lookup[groupID] else { continue }
+            let members = GroupMath.orderedMembers(group, groups: lookup)
             for member in members {
                 for (attribute, cell) in attributes { resolved[member, default: [:]][attribute] = cell }
             }

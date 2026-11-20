@@ -496,6 +496,18 @@ struct CueEffectEditor: View {
                         Text("Fan")
                         TextField("Fan", value: double(effect.id, \.fan), format: .number).frame(width: 50)
                     }
+                    HStack {
+                        Text("Wings")
+                        TextField("Wings", value: int(effect.id, \.wings), format: .number).frame(width: 40)
+                        Text("Blocks")
+                        TextField("Blocks", value: int(effect.id, \.blocks), format: .number).frame(width: 40)
+                        Text("Of")
+                        TextField("Of", value: int(effect.id, \.grouping), format: .number).frame(width: 40)
+                        Text("Direction")
+                        TextField("Direction", value: int(effect.id, \.direction), format: .number).frame(width: 40)
+                    }
+                    TextField("Groups", text: groups(effect.id))
+                        .textFieldStyle(.roundedBorder)
                     TextField("Beams", text: beams(effect.id))
                         .textFieldStyle(.roundedBorder)
                     Text("Leave beams empty for the whole fixture. Names like beam-1 limit a multi-cell effect.")
@@ -528,6 +540,27 @@ struct CueEffectEditor: View {
                 effects[index][keyPath: key] = value
             }
         })
+    }
+
+    private func int(_ id: String, _ key: WritableKeyPath<CueEffect, Int>) -> Binding<Int> {
+        Binding(get: { effects.first { $0.id == id }?[keyPath: key] ?? 1 }, set: { value in
+            mutate { effects in
+                guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
+                effects[index][keyPath: key] = value
+            }
+        })
+    }
+
+    private func groups(_ id: String) -> Binding<String> {
+        Binding(
+            get: { effects.first { $0.id == id }?.groupIDs.joined(separator: " ") ?? "" },
+            set: { value in
+                mutate { effects in
+                    guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
+                    effects[index].groupIDs = value.split(separator: " ").map(String.init)
+                }
+            }
+        )
     }
 
     private func beams(_ id: String) -> Binding<String> {

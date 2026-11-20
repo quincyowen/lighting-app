@@ -100,6 +100,12 @@ final class ShowIndex {
             for id in group.fixtureIDs where fixtures[id] == nil {
                 throw LightError("Group \(group.id) references unknown fixture \(id)")
             }
+            for child in group.childGroupIDs where groups[child] == nil {
+                throw LightError("Group \(group.id) references unknown group \(child)")
+            }
+            if GroupMath.containsCycle(group.id, groups: groups) {
+                throw LightError("Group \(group.id) contains itself")
+            }
         }
         for preset in show.presets {
             try Self.checkValues(
@@ -110,7 +116,7 @@ final class ShowIndex {
                 slots: built,
                 label: "Preset \(preset.id)"
             )
-            try Self.checkEffects(preset.effects, fixtures: fixtures, label: "Preset \(preset.id)")
+            try Self.checkEffects(preset.effects, fixtures: fixtures, groups: groups, label: "Preset \(preset.id)")
         }
         for cue in show.cues {
             for presetID in cue.presets where presets[presetID] == nil {
@@ -131,7 +137,7 @@ final class ShowIndex {
                 label: "Cue \(cue.id)"
             )
             try Self.checkLinks(cue.links, cues: cues, playbacks: playbacks, label: "Cue \(cue.id)")
-            try Self.checkEffects(cue.effects, fixtures: fixtures, label: "Cue \(cue.id)")
+            try Self.checkEffects(cue.effects, fixtures: fixtures, groups: groups, label: "Cue \(cue.id)")
         }
         for playback in show.playbacks {
             if playback.priority >= 1_000_000 {
@@ -187,7 +193,7 @@ final class ShowIndex {
     func slotsInScope(_ cue: Cue) -> [Slot] {
         if cue.fullRig {
             if let groupID = cue.fullRigGroup, let group = groups[groupID] {
-                return group.fixtureIDs.flatMap { slotsByFixture[$0] ?? [] }
+                return GroupMath.orderedMembers(group, groups: groups).flatMap { slotsByFixture[$0] ?? [] }
             }
             return slots.values.sorted { $0.key < $1.key }
         }
@@ -228,10 +234,18 @@ final class ShowIndex {
         }
     }
 
-    private static func checkEffects(_ effects: [CueEffect], fixtures: [String: Fixture], label: String) throws {
+    private static func checkEffects(
+        _ effects: [CueEffect],
+        fixtures: [String: Fixture],
+        groups: [String: Group],
+        label: String
+    ) throws {
         for effect in effects {
             for id in effect.fixtureIDs where fixtures[id] == nil {
                 throw LightError("\(label) effect \(effect.id) references unknown fixture \(id)")
+            }
+            for id in effect.groupIDs where groups[id] == nil {
+                throw LightError("\(label) effect \(effect.id) references unknown group \(id)")
             }
         }
     }

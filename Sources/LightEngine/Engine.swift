@@ -257,6 +257,31 @@ public final class Engine {
         render()
     }
 
+    /// Ordered fixtures in a group, including nested groups. Empty when the group is unknown.
+    public func fixtures(inGroup id: String) -> [String] {
+        guard let group = index.groups[id] else { return [] }
+        return GroupMath.orderedMembers(group, groups: index.groups)
+    }
+
+    /// Write one attribute across a group. Absolute replaces, relative adds, and fan spreads from the first fixture to the last.
+    public func adjustGroup(_ id: String, attribute: String, change: GroupChange) throws {
+        let members = fixtures(inGroup: id)
+        guard !members.isEmpty else { throw LightError("Group \(id) has no fixtures") }
+        var current: [String: Double] = [:]
+        for fixture in members {
+            let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+            current[fixture] = programmerValues[key] ?? finalLevels[key] ?? index.defaults[key] ?? 0
+        }
+        let next = GroupMath.adjust(members: members, change: change, current: current)
+        for (fixture, value) in next {
+            let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+            guard index.slots[key] != nil else { continue }
+            programmerValues[key] = value
+        }
+        programmerEnabled = true
+        render()
+    }
+
     public func setProgrammer(fixture: String, attribute: String, value: Double) throws {
         let key = FixtureAttribute(fixture: fixture, attribute: attribute)
         guard index.slots[key] != nil else {
@@ -434,7 +459,7 @@ public final class Engine {
         for playback in show.playbacks {
             guard let runtime = runtimes[playback.id], runtime.active, !runtime.releasing else { continue }
             for effect in runtime.storedEffects {
-                let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, time: time)
+                let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, groups: show.groups, time: time)
                 for (key, value) in sampled where parked[key] == nil {
                     levels[key] = value
                 }

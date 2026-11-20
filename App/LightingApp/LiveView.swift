@@ -52,6 +52,12 @@ struct LiveView: View {
                 Button(page.name) { session.setPage(page.id) }
                     .buttonStyle(ConsoleChipStyle(selected: session.currentPage?.id == page.id))
             }
+            if !session.show.groups.isEmpty {
+                ForEach(session.show.groups) { group in
+                    Button(group.name) { session.selectGroup(group.id) }
+                        .buttonStyle(ConsoleChipStyle(selected: false))
+                }
+            }
             Spacer()
             if session.locked {
                 Text("Volunteer")

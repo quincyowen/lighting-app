@@ -13,17 +13,26 @@ public enum EffectSampler {
         _ effect: CueEffect,
         fixtures: [Fixture],
         modes: [String: FixtureMode],
+        groups: [Group] = [],
         time: Double
     ) -> [FixtureAttribute: Double] {
-        let chosen = effect.fixtureIDs.isEmpty
-            ? fixtures
-            : fixtures.filter { effect.fixtureIDs.contains($0.id) }
+        let byID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        let chosen = selection(effect, fixtures: fixtures, groups: byID)
         let targets = targets(chosen, modes: modes, beamIDs: effect.beamIDs)
         guard !targets.isEmpty else { return [:] }
         let hz = max(0, effect.hertz)
+        let phases = GroupMath.phaseOffsets(
+            count: targets.count,
+            phase: effect.phase,
+            spread: effect.fan,
+            direction: effect.direction,
+            wings: effect.wings,
+            blocks: effect.blocks,
+            groupsOf: effect.grouping
+        )
         var result: [FixtureAttribute: Double] = [:]
         for (index, target) in targets.enumerated() {
-            let phase = effect.phase + Double(index) * effect.fan
+            let phase = phases[index]
             let cycle = cycle(time: time, hz: hz, phase: phase)
             switch effect.kind {
             case .dimmerSine, .dimmerPulse:
@@ -72,6 +81,17 @@ public enum EffectSampler {
 
     private enum Role {
         case dimmer, red, green, blue, pan, tilt
+    }
+
+    private static func selection(_ effect: CueEffect, fixtures: [Fixture], groups: [String: Group]) -> [Fixture] {
+        let lookup = Dictionary(uniqueKeysWithValues: fixtures.map { ($0.id, $0) })
+        if !effect.groupIDs.isEmpty {
+            let ids = GroupMath.orderedMembers(effect.groupIDs, groups: groups)
+            let extra = effect.fixtureIDs.filter { !ids.contains($0) }
+            return (ids + extra).compactMap { lookup[$0] }
+        }
+        if effect.fixtureIDs.isEmpty { return fixtures }
+        return effect.fixtureIDs.compactMap { lookup[$0] }
     }
 
     private static func targets(_ fixtures: [Fixture], modes: [String: FixtureMode], beamIDs: [String]) -> [Target] {

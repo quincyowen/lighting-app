@@ -696,20 +696,68 @@ public struct CueCell: Codable, Equatable {
     }
 }
 
-public struct Group: Codable, Equatable {
+public struct GroupGrid: Codable, Equatable {
+    public var columns: Int
+    public var rows: Int
+
+    public init(columns: Int, rows: Int) {
+        self.columns = max(1, columns)
+        self.rows = max(1, rows)
+    }
+}
+
+public struct Group: Codable, Equatable, Identifiable {
     public var id: String
     public var name: String
+    /// RRGGBB. Used by the desk buttons.
+    public var color: String
+    /// Member order. The first fixture is index 0 for fans and effects.
     public var fixtureIDs: [String]
+    /// Other groups included in order after this group's own fixtures.
+    public var childGroupIDs: [String]
+    /// When set, members are also addressed as a row-major matrix.
+    public var grid: GroupGrid?
 
-    public init(id: String, name: String? = nil, fixtureIDs: [String]) {
+    public init(
+        id: String,
+        name: String? = nil,
+        fixtureIDs: [String],
+        color: String = "66aaee",
+        childGroupIDs: [String] = [],
+        grid: GroupGrid? = nil
+    ) {
         self.id = id
         self.name = name ?? id
+        self.color = color
         self.fixtureIDs = fixtureIDs
+        self.childGroupIDs = childGroupIDs
+        self.grid = grid
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, color, grid
         case fixtureIDs = "fixtures"
+        case childGroupIDs = "children"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "66aaee"
+        fixtureIDs = try c.decodeIfPresent([String].self, forKey: .fixtureIDs) ?? []
+        childGroupIDs = try c.decodeIfPresent([String].self, forKey: .childGroupIDs) ?? []
+        grid = try c.decodeIfPresent(GroupGrid.self, forKey: .grid)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(color, forKey: .color)
+        try c.encode(fixtureIDs, forKey: .fixtureIDs)
+        if !childGroupIDs.isEmpty { try c.encode(childGroupIDs, forKey: .childGroupIDs) }
+        try c.encodeIfPresent(grid, forKey: .grid)
     }
 }
 
@@ -861,6 +909,16 @@ public struct CueEffect: Codable, Equatable, Identifiable {
     public var beamIDs: [String]
     /// Hex RRGGBB colors for color effects.
     public var colors: [String]
+    /// Groups whose ordered members receive this effect, before any loose fixture ids.
+    public var groupIDs: [String]
+    /// 1 runs the order forward. Negative runs it backward.
+    public var direction: Int
+    /// 2 mirrors the phase from the ends. 1 leaves the order linear.
+    public var wings: Int
+    /// Repeat the phase pattern this many times across the selection.
+    public var blocks: Int
+    /// Fixtures that share one phase step.
+    public var grouping: Int
 
     public init(
         id: String,
@@ -872,7 +930,12 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         fan: Double = 0,
         fixtureIDs: [String] = [],
         beamIDs: [String] = [],
-        colors: [String] = []
+        colors: [String] = [],
+        groupIDs: [String] = [],
+        direction: Int = 1,
+        wings: Int = 1,
+        blocks: Int = 1,
+        grouping: Int = 1
     ) {
         self.id = id
         self.kind = kind
@@ -884,6 +947,54 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         self.fixtureIDs = fixtureIDs
         self.beamIDs = beamIDs
         self.colors = colors
+        self.groupIDs = groupIDs
+        self.direction = direction
+        self.wings = wings
+        self.blocks = blocks
+        self.grouping = grouping
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, speedHz, bpm, size, phase, fan, fixtureIDs, beamIDs, colors
+        case groupIDs, direction, wings, blocks, grouping
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(CueEffectKind.self, forKey: .kind)
+        speedHz = try c.decodeIfPresent(Double.self, forKey: .speedHz) ?? 0.5
+        bpm = try c.decodeIfPresent(Double.self, forKey: .bpm) ?? 0
+        size = try c.decodeIfPresent(Double.self, forKey: .size) ?? 1
+        phase = try c.decodeIfPresent(Double.self, forKey: .phase) ?? 0
+        fan = try c.decodeIfPresent(Double.self, forKey: .fan) ?? 0
+        fixtureIDs = try c.decodeIfPresent([String].self, forKey: .fixtureIDs) ?? []
+        beamIDs = try c.decodeIfPresent([String].self, forKey: .beamIDs) ?? []
+        colors = try c.decodeIfPresent([String].self, forKey: .colors) ?? []
+        groupIDs = try c.decodeIfPresent([String].self, forKey: .groupIDs) ?? []
+        direction = try c.decodeIfPresent(Int.self, forKey: .direction) ?? 1
+        wings = try c.decodeIfPresent(Int.self, forKey: .wings) ?? 1
+        blocks = try c.decodeIfPresent(Int.self, forKey: .blocks) ?? 1
+        grouping = try c.decodeIfPresent(Int.self, forKey: .grouping) ?? 1
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(speedHz, forKey: .speedHz)
+        try c.encode(bpm, forKey: .bpm)
+        try c.encode(size, forKey: .size)
+        try c.encode(phase, forKey: .phase)
+        try c.encode(fan, forKey: .fan)
+        if !fixtureIDs.isEmpty { try c.encode(fixtureIDs, forKey: .fixtureIDs) }
+        if !beamIDs.isEmpty { try c.encode(beamIDs, forKey: .beamIDs) }
+        if !colors.isEmpty { try c.encode(colors, forKey: .colors) }
+        if !groupIDs.isEmpty { try c.encode(groupIDs, forKey: .groupIDs) }
+        if direction != 1 { try c.encode(direction, forKey: .direction) }
+        if wings != 1 { try c.encode(wings, forKey: .wings) }
+        if blocks != 1 { try c.encode(blocks, forKey: .blocks) }
+        if grouping != 1 { try c.encode(grouping, forKey: .grouping) }
     }
 
     public var hertz: Double {
