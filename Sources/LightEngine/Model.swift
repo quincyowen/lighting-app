@@ -932,13 +932,26 @@ public enum CueEffectKind: String, Codable, Equatable, CaseIterable {
     case gradientMap
     /// Picture projected onto the plan of the selection.
     case imageMap
+    /// Ripple using distance through the room, including height.
+    case sphericalRipple
+    /// Wave that travels around an axis.
+    case clockSweep
+    /// Wave that travels around an axis and outward at the same time.
+    case spiralSweep
 
     public var usesVenue: Bool {
         switch self {
-        case .linearSweep, .radialRipple, .gradientMap, .imageMap: return true
-        default: return false
+        case .linearSweep, .radialRipple, .gradientMap, .imageMap, .sphericalRipple, .clockSweep, .spiralSweep:
+            return true
+        default:
+            return false
         }
     }
+}
+
+/// Which attributes a spatial effect writes. Nil on the effect means the kind's usual choice.
+public enum SpatialTarget: String, Codable, Equatable, CaseIterable {
+    case dimmer, color, position
 }
 
 /// An effect stored on a cue or preset. It references fixture attributes, the same way a cue value does.
@@ -971,8 +984,12 @@ public struct CueEffect: Codable, Equatable, Identifiable {
     public var grouping: Int
     /// Degrees. 0 sweeps stage left to right. 90 sweeps upstage to downstage.
     public var angle: Double
+    /// Degrees above the floor. 0 stays in the plan. 90 runs from the floor up to the truss. For a clock or spiral this tilts the axis, and 90 is straight up.
+    public var elevation: Double
     /// For a sweep, the bright fraction of the selection. For a map, how much of the axis one copy covers.
     public var width: Double
+    /// Nil keeps the kind's usual output: dimmer for waves, color for maps.
+    public var spatialTarget: SpatialTarget?
     /// Ripple origin in millimetres. Nil uses the center of the selection.
     public var originXMM: Double?
     public var originYMM: Double?
@@ -997,7 +1014,9 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         blocks: Int = 1,
         grouping: Int = 1,
         angle: Double = 0,
+        elevation: Double = 0,
         width: Double = 0.25,
+        spatialTarget: SpatialTarget? = nil,
         originXMM: Double? = nil,
         originYMM: Double? = nil,
         originZMM: Double? = nil,
@@ -1019,7 +1038,9 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         self.blocks = blocks
         self.grouping = grouping
         self.angle = angle
+        self.elevation = elevation
         self.width = width
+        self.spatialTarget = spatialTarget
         self.originXMM = originXMM
         self.originYMM = originYMM
         self.originZMM = originZMM
@@ -1029,7 +1050,7 @@ public struct CueEffect: Codable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, kind, speedHz, bpm, size, phase, fan, fixtureIDs, beamIDs, colors
         case groupIDs, direction, wings, blocks, grouping
-        case angle, width, originXMM, originYMM, originZMM, imageColumns
+        case angle, elevation, width, spatialTarget, originXMM, originYMM, originZMM, imageColumns
     }
 
     public init(from decoder: Decoder) throws {
@@ -1050,7 +1071,9 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         blocks = try c.decodeIfPresent(Int.self, forKey: .blocks) ?? 1
         grouping = try c.decodeIfPresent(Int.self, forKey: .grouping) ?? 1
         angle = try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0
+        elevation = try c.decodeIfPresent(Double.self, forKey: .elevation) ?? 0
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0.25
+        spatialTarget = try c.decodeIfPresent(SpatialTarget.self, forKey: .spatialTarget)
         originXMM = try c.decodeIfPresent(Double.self, forKey: .originXMM)
         originYMM = try c.decodeIfPresent(Double.self, forKey: .originYMM)
         originZMM = try c.decodeIfPresent(Double.self, forKey: .originZMM)
@@ -1075,7 +1098,9 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         if blocks != 1 { try c.encode(blocks, forKey: .blocks) }
         if grouping != 1 { try c.encode(grouping, forKey: .grouping) }
         if angle != 0 { try c.encode(angle, forKey: .angle) }
+        if elevation != 0 { try c.encode(elevation, forKey: .elevation) }
         if width != 0.25 { try c.encode(width, forKey: .width) }
+        try c.encodeIfPresent(spatialTarget, forKey: .spatialTarget)
         try c.encodeIfPresent(originXMM, forKey: .originXMM)
         try c.encodeIfPresent(originYMM, forKey: .originYMM)
         try c.encodeIfPresent(originZMM, forKey: .originZMM)

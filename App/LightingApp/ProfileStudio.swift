@@ -465,6 +465,8 @@ struct GoboMark: View {
 
 struct CueEffectEditor: View {
     var effects: [CueEffect]
+    var previewingID: String? = nil
+    var onPreview: (CueEffect) -> Void = { _ in }
     var change: (((inout [CueEffect]) -> Void)) -> Void
     @State private var taps: [Date] = []
 
@@ -510,12 +512,21 @@ struct CueEffectEditor: View {
                         HStack {
                             Text("Angle")
                             TextField("Angle", value: double(effect.id, \.angle), format: .number).frame(width: 48)
+                            Text("Up")
+                            TextField("Up", value: double(effect.id, \.elevation), format: .number).frame(width: 48)
                             Text("Width")
                             TextField("Width", value: double(effect.id, \.width), format: .number).frame(width: 48)
-                            Text("Columns")
-                            TextField("Columns", value: int(effect.id, \.imageColumns), format: .number).frame(width: 40)
+                            Picker("Onto", selection: target(effect.id)) {
+                                Text("Auto").tag("auto")
+                                Text("Dimmer").tag("dimmer")
+                                Text("Color").tag("color")
+                                Text("Position").tag("position")
+                            }
+                            .frame(width: 110)
+                            Button(previewingID == effect.id ? "Previewing" : "Preview") { onPreview(effect) }
+                                .buttonStyle(ConsoleChipStyle(selected: previewingID == effect.id))
                         }
-                        Text("Angle 0 runs left to right. 90 runs front to back. Width is the band, or how much of the room one copy of a map covers.")
+                        Text("Angle 0 runs left to right. Up 90 runs from the floor to the truss. Drag the yellow dot and arrow in the plot or the 3D view. Preview sends the effect to the plot, the stage, and the visualizer output.")
                             .font(.caption2)
                             .foregroundStyle(ConsoleTheme.secondary)
                     }
@@ -542,8 +553,23 @@ struct CueEffectEditor: View {
             mutate { effects in
                 guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
                 effects[index].kind = value
+                if (value == .clockSweep || value == .spiralSweep) && effects[index].elevation == 0 {
+                    effects[index].elevation = 90
+                }
             }
         })
+    }
+
+    private func target(_ id: String) -> Binding<String> {
+        Binding(
+            get: { effects.first { $0.id == id }?.spatialTarget?.rawValue ?? "auto" },
+            set: { value in
+                mutate { effects in
+                    guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
+                    effects[index].spatialTarget = value == "auto" ? nil : SpatialTarget(rawValue: value)
+                }
+            }
+        )
     }
 
     private func double(_ id: String, _ key: WritableKeyPath<CueEffect, Double>) -> Binding<Double> {

@@ -21,6 +21,7 @@ final class EngineHost {
     private var origin: TimeInterval
     private var programmer: [FixtureAttribute: Double] = [:]
     private var timer: DispatchSourceTimer?
+    private var spatialPreview: CueEffect?
     var onFrame: ((Frame) -> Void)?
 
     init(show: Show) throws {
@@ -46,6 +47,13 @@ final class EngineHost {
     func install(_ show: Show) throws {
         try queue.sync {
             try installLocked(show)
+        }
+    }
+
+    func setSpatialPreview(_ effect: CueEffect?) {
+        queue.sync {
+            spatialPreview = effect
+            engine.setSpatialPreview(effect)
         }
     }
 
@@ -200,6 +208,7 @@ final class EngineHost {
         engine.setProgrammerEnabled(programmerOn && !programmed.isEmpty)
         engine.setGrandMaster(master)
         engine.setBlackout(blackout)
+        engine.setSpatialPreview(spatialPreview)
         self.output.close()
         self.output = output
         self.engine = engine
@@ -275,9 +284,11 @@ final class EngineHost {
             }
             let dimmerChannel = FixtureMath.channel(fixture, show: show, kind: .intensity, names: ["dimmer", "intensity"])
             let dimmer = dimmerChannel.map { value($0.attribute) } ?? 1
+            let pan = FixtureMath.channel(fixture, show: show, kind: .position, names: ["pan"], fallback: false).map { value($0.attribute) } ?? 0.5
+            let tilt = FixtureMath.channel(fixture, show: show, kind: .position, names: ["tilt"], fallback: false).map { value($0.attribute) } ?? 0.5
             let outlineAttribute = dimmerChannel?.attribute ?? redChannel?.attribute ?? channels.first(where: { !$0.gap })?.attribute
             let outline = outlineAttribute.flatMap { engine.controllingPlayback(fixture: fixture.id, attribute: $0) }
-            result[fixture.id] = FixtureLook(red: red, green: green, blue: blue, dimmer: dimmer, outline: outline)
+            result[fixture.id] = FixtureLook(red: red, green: green, blue: blue, dimmer: dimmer, pan: pan, tilt: tilt, outline: outline)
         }
         return result
     }

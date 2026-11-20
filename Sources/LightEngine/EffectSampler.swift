@@ -73,7 +73,7 @@ public enum EffectSampler {
                 let angle = cycle * 2 * Double.pi
                 write(target, .pan, 0.5 + effect.size * 0.5 * sin(angle), into: &result)
                 write(target, .tilt, 0.5 + effect.size * 0.5 * sin(angle * 0.7 + 1), into: &result)
-            case .linearSweep, .radialRipple, .gradientMap, .imageMap:
+            case .linearSweep, .radialRipple, .gradientMap, .imageMap, .sphericalRipple, .clockSweep, .spiralSweep:
                 break
             }
         }
@@ -91,52 +91,68 @@ public enum EffectSampler {
         guard !located.isEmpty else { return [:] }
         let points = located.map(\.point)
         let cycle = cycle(time: time, hz: max(0, effect.hertz), phase: effect.phase)
+        let origin = SpatialMath.Point(
+            x: effect.originXMM ?? SpatialMath.centroid(points).x,
+            y: effect.originYMM ?? SpatialMath.centroid(points).y,
+            z: effect.originZMM ?? SpatialMath.centroid(points).z
+        )
+        let axisElevation = (effect.kind == .clockSweep || effect.kind == .spiralSweep) && effect.elevation == 0
+            ? 90
+            : effect.elevation
         let coordinates: [Double]
         switch effect.kind {
         case .radialRipple:
-            let origin = SpatialMath.Point(
-                x: effect.originXMM ?? SpatialMath.centroid(points).x,
-                y: effect.originYMM ?? SpatialMath.centroid(points).y,
-                z: effect.originZMM ?? SpatialMath.centroid(points).z
-            )
             coordinates = SpatialMath.radial(points, origin: origin)
+        case .sphericalRipple:
+            coordinates = SpatialMath.spherical(points, origin: origin)
+        case .clockSweep:
+            coordinates = SpatialMath.clock(points, origin: origin, angleDegrees: effect.angle, elevationDegrees: axisElevation)
+        case .spiralSweep:
+            coordinates = SpatialMath.spiral(points, origin: origin, angleDegrees: effect.angle, elevationDegrees: axisElevation)
         default:
-            coordinates = SpatialMath.linear(points, angleDegrees: effect.angle)
+            coordinates = SpatialMath.linear(points, angleDegrees: effect.angle, elevationDegrees: effect.elevation)
         }
         let palette = effect.colors.map(parseHex)
+        let target = effect.spatialTarget ?? (effect.kind == .gradientMap || effect.kind == .imageMap ? .color : .dimmer)
         var result: [FixtureAttribute: Double] = [:]
         for (index, item) in located.enumerated() {
-            switch effect.kind {
-            case .linearSweep, .radialRipple:
-                let level = SpatialMath.band(
-                    coordinate: coordinates[index],
-                    cycle: cycle,
-                    width: effect.width,
-                    direction: effect.direction
-                ) * effect.size
+            let level = SpatialMath.band(
+                coordinate: coordinates[index],
+                cycle: cycle,
+                width: effect.width,
+                direction: effect.direction
+            ) * effect.size
+            switch target {
+            case .dimmer:
                 write(item.target, .dimmer, level, into: &result)
-            case .gradientMap:
-                let rgb = SpatialMath.gradient(
-                    coordinate: coordinates[index],
-                    cycle: cycle,
-                    colors: palette,
-                    width: effect.width,
-                    direction: effect.direction
-                )
+            case .color:
+                let rgb: (Double, Double, Double)
+                if effect.kind == .imageMap && !palette.isEmpty {
+                    rgb = SpatialMath.imageSample(
+                        item.point,
+                        points: points,
+                        columns: max(1, effect.imageColumns),
+                        pixels: palette,
+                        cycle: cycle,
+                        width: effect.width,
+                        direction: effect.direction
+                    )
+                } else if palette.isEmpty {
+                    rgb = hsv(hue: coordinates[index] + cycle, saturation: 1, value: 1)
+                } else {
+                    rgb = SpatialMath.gradient(
+                        coordinate: coordinates[index],
+                        cycle: cycle,
+                        colors: palette,
+                        width: effect.width,
+                        direction: effect.direction
+                    )
+                }
                 writeColor(item.target, scale(rgb, effect.size), into: &result)
-            case .imageMap:
-                let rgb = SpatialMath.imageSample(
-                    item.point,
-                    points: points,
-                    columns: max(1, effect.imageColumns),
-                    pixels: palette,
-                    cycle: cycle,
-                    width: effect.width,
-                    direction: effect.direction
-                )
-                writeColor(item.target, scale(rgb, effect.size), into: &result)
-            default:
-                break
+                write(item.target, .dimmer, level, into: &result)
+            case .position:
+                write(item.target, .pan, 0.5 + (coordinates[index] - 0.5) * effect.size, into: &result)
+                write(item.target, .tilt, 0.5 + (level - 0.5) * effect.size, into: &result)
             }
         }
         return result

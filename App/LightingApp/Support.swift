@@ -51,6 +51,8 @@ struct FixtureLook: Equatable {
     var green: Double
     var blue: Double
     var dimmer: Double
+    var pan: Double
+    var tilt: Double
     var outline: String?
 
     var display: Color {

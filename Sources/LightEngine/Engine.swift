@@ -78,7 +78,10 @@ public final class Engine {
     public static let programmerOwnerID = "@programmer"
     /// Owner id for parked attributes.
     public static let parkOwnerID = "@park"
+    /// Owner id for a spatial effect being previewed. Its levels go out with the rest of the DMX.
+    public static let previewOwnerID = "@preview"
     private let programmerPriority = 1_000_000
+    private var spatialPreview: CueEffect?
 
     public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
         self.show = show
@@ -238,6 +241,12 @@ public final class Engine {
     }
 
     // MARK: Safety and programmer
+
+    /// Play one spatial effect on top of the cues so the plot, the 3D stage, and the visualizer output can show it while it is edited.
+    public func setSpatialPreview(_ effect: CueEffect?) {
+        spatialPreview = effect
+        render()
+    }
 
     public func setBlackout(_ on: Bool) {
         blackout = on
@@ -403,6 +412,13 @@ public final class Engine {
         var levels = merged.values
         applyEffects(&levels)
         applyCueEffects(&levels)
+        applySpatialPreview(&levels)
+        if programmerEnabled {
+            for (key, value) in programmerValues where parked[key] == nil {
+                levels[key] = value
+                lastOwners[key] = Self.programmerOwnerID
+            }
+        }
         for (key, value) in parked {
             levels[key] = value
         }
@@ -475,6 +491,22 @@ public final class Engine {
                     lastOwners[key] = playback.id
                 }
             }
+        }
+    }
+
+    private func applySpatialPreview(_ levels: inout [FixtureAttribute: Double]) {
+        guard let effect = spatialPreview, effect.kind.usesVenue else { return }
+        var modes: [String: FixtureMode] = [:]
+        for fixture in show.fixtures {
+            if let type = index.types[fixture.typeID], let mode = type.modes.first(where: { $0.id == fixture.modeID }) {
+                modes[fixture.id] = mode
+            }
+        }
+        let room = show.scene?.room ?? .default
+        let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, groups: show.groups, room: room, time: time)
+        for (key, value) in sampled where parked[key] == nil && index.slots[key] != nil {
+            levels[key] = value
+            lastOwners[key] = Self.previewOwnerID
         }
     }
 

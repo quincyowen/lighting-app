@@ -80,7 +80,7 @@ struct StageCanvas: View {
 
     private func fixtureGlyph(_ fixture: Fixture, index: Int, in size: CGSize) -> some View {
         let spot = FixtureMath.position(of: fixture, index: index)
-        let look = session.looks[fixture.id] ?? FixtureLook(red: 0, green: 0, blue: 0, dimmer: 0, outline: nil)
+        let look = session.looks[fixture.id] ?? FixtureLook(red: 0, green: 0, blue: 0, dimmer: 0, pan: 0.5, tilt: 0.5, outline: nil)
         let selected = session.selectedFixtureIDs.contains(fixture.id)
         let cells = beamCells(fixture)
         return VStack(spacing: 4) {

@@ -6,6 +6,7 @@ import LightEngine
 struct PlotStudio: View {
     @EnvironmentObject private var session: ShowSession
     @State private var topView = true
+    @State private var draggingHandle: String?
 
     private var marks: [PlotMark] { PlotMath.marks(session.show) }
     private var room: StageRoom { PlotMath.room(session.show) }
@@ -41,19 +42,123 @@ struct PlotStudio: View {
 
     private var plot: some View {
         GeometryReader { geo in
+            let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: 16, dy: 16)
             Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: 16, dy: 16)
                 context.stroke(Path(rect), with: .color(.white.opacity(0.35)), lineWidth: 1)
                 for mark in marks {
                     let point = plotPoint(mark, in: rect)
                     let symbol = CGRect(x: point.x - 8, y: point.y - 5, width: 16, height: 10)
+                    let look = session.looks[mark.id]
+                    let dimmer = look?.dimmer ?? 0.25
+                    context.fill(Path(symbol), with: .color(Color(
+                        red: (look?.red ?? 1) * dimmer,
+                        green: (look?.green ?? 0.6) * dimmer,
+                        blue: (look?.blue ?? 0.2) * dimmer
+                    )))
                     context.stroke(Path(symbol), with: .color(.white), lineWidth: 1)
+                    if let look, abs(look.pan - 0.5) > 0.02 || abs(look.tilt - 0.5) > 0.02 {
+                        var aim = Path()
+                        aim.move(to: point)
+                        let reach: CGFloat = 18
+                        aim.addLine(to: CGPoint(
+                            x: point.x + CGFloat(look.pan - 0.5) * reach * 2,
+                            y: point.y + CGFloat(0.5 - look.tilt) * reach
+                        ))
+                        context.stroke(aim, with: .color(.cyan), lineWidth: 1)
+                    }
                     context.draw(Text(mark.label).font(.system(size: 8)), at: CGPoint(x: point.x, y: point.y + 14))
                 }
+                if let effect = session.spatialEffect, effect.kind.usesVenue {
+                    let origin = effectOrigin(effect)
+                    let end = SpatialMath.arrowEnd(
+                        origin: SpatialMath.Point(origin),
+                        angleDegrees: effect.angle,
+                        elevationDegrees: effect.elevation,
+                        length: room.widthMM * 0.18
+                    )
+                    var arrow = Path()
+                    arrow.move(to: plotPoint(origin, in: rect))
+                    arrow.addLine(to: plotPoint(VenuePose(xMM: end.x, yMM: end.y, zMM: end.z), in: rect))
+                    context.stroke(arrow, with: .color(.yellow), lineWidth: 2)
+                }
             }
+            .gesture(plotDrag(in: rect))
         }
         .frame(height: 220)
         .background(Color.black.opacity(0.25))
+    }
+
+    private func plotDrag(in rect: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { value in
+                guard let effect = session.spatialEffect, effect.kind.usesVenue else { return }
+                if draggingHandle == nil {
+                    let origin = plotPoint(effectOrigin(effect), in: rect)
+                    let endPoint = arrowPoint(effect, in: rect)
+                    if hypot(value.startLocation.x - origin.x, value.startLocation.y - origin.y) < 18 {
+                        draggingHandle = "origin"
+                    } else if hypot(value.startLocation.x - endPoint.x, value.startLocation.y - endPoint.y) < 18 {
+                        draggingHandle = "arrow"
+                    } else {
+                        draggingHandle = ""
+                    }
+                }
+                let spot = venuePoint(value.location, in: rect)
+                if draggingHandle == "origin" {
+                    session.updateSpatialEffect { effect in
+                        effect.originXMM = spot.xMM
+                        if topView { effect.originYMM = spot.yMM } else { effect.originZMM = spot.zMM }
+                    }
+                } else if draggingHandle == "arrow" {
+                    session.updateSpatialEffect { effect in
+                        let origin = effectOrigin(effect)
+                        if topView {
+                            effect.angle = atan2(spot.yMM - origin.yMM, spot.xMM - origin.xMM) * 180 / .pi
+                        } else {
+                            effect.elevation = atan2(spot.zMM - origin.zMM, spot.xMM - origin.xMM) * 180 / .pi
+                        }
+                    }
+                }
+            }
+            .onEnded { _ in draggingHandle = nil }
+    }
+
+    private func effectOrigin(_ effect: CueEffect) -> VenuePose {
+        VenuePose(
+            xMM: effect.originXMM ?? room.widthMM * 0.5,
+            yMM: effect.originYMM ?? room.depthMM * 0.5,
+            zMM: effect.originZMM ?? room.heightMM * 0.5
+        )
+    }
+
+    private func arrowPoint(_ effect: CueEffect, in rect: CGRect) -> CGPoint {
+        let origin = effectOrigin(effect)
+        let end = SpatialMath.arrowEnd(
+            origin: SpatialMath.Point(origin),
+            angleDegrees: effect.angle,
+            elevationDegrees: effect.elevation,
+            length: room.widthMM * 0.18
+        )
+        return plotPoint(VenuePose(xMM: end.x, yMM: end.y, zMM: end.z), in: rect)
+    }
+
+    private func venuePoint(_ point: CGPoint, in rect: CGRect) -> VenuePose {
+        let x = min(room.widthMM, max(0, (point.x - rect.minX) / max(rect.width, 1) * room.widthMM))
+        if topView {
+            let y = min(room.depthMM, max(0, (point.y - rect.minY) / max(rect.height, 1) * room.depthMM))
+            return VenuePose(xMM: x, yMM: y, zMM: session.spatialEffect?.originZMM ?? room.heightMM * 0.5)
+        }
+        let z = min(room.heightMM, max(0, (rect.maxY - point.y) / max(rect.height, 1) * room.heightMM))
+        return VenuePose(xMM: x, yMM: session.spatialEffect?.originYMM ?? room.depthMM * 0.5, zMM: z)
+    }
+
+    private func plotPoint(_ pose: VenuePose, in rect: CGRect) -> CGPoint {
+        let x = rect.minX + rect.width * pose.xMM / room.widthMM
+        if topView {
+            return CGPoint(x: x, y: rect.minY + rect.height * pose.yMM / room.depthMM)
+        }
+        return CGPoint(x: x, y: rect.maxY - rect.height * pose.zMM / room.heightMM)
     }
 
     private var schedule: some View {
@@ -141,33 +246,101 @@ struct StageBuildView: View {
     @EnvironmentObject private var session: ShowSession
 
     var body: some View {
-        StageSceneView(show: session.show)
-            .overlay(alignment: .topLeading) {
-                Text("3D stage. Beams stay with Art-Net or sACN, not in this view.")
-                    .font(.caption2)
-                    .padding(6)
+        StageSceneView(
+            show: session.show,
+            looks: session.looks,
+            effect: session.spatialEffect,
+            onOrigin: { x, y, z in
+                session.updateSpatialEffect {
+                    $0.originXMM = x
+                    $0.originYMM = y
+                    $0.originZMM = z
+                }
+            },
+            onAngle: { angle in
+                session.updateSpatialEffect { $0.angle = angle }
             }
+        )
+        .overlay(alignment: .topLeading) {
+            Text("Drag the yellow dot to move the effect. The arrow sets its direction. Output, including a visualizer, follows Preview or a running cue.")
+                .font(.caption2)
+                .padding(6)
+        }
     }
 }
 
 struct StageSceneView: NSViewRepresentable {
     var show: Show
+    var looks: [String: FixtureLook]
+    var effect: CueEffect?
+    var onOrigin: (Double, Double, Double) -> Void
+    var onAngle: (Double) -> Void
 
-    func makeNSView(context: Context) -> SCNView {
-        let view = SCNView()
+    func makeNSView(context: Context) -> SpatialStageView {
+        let view = SpatialStageView()
         view.allowsCameraControl = true
         view.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1)
         view.autoenablesDefaultLighting = true
         return view
     }
 
-    func updateNSView(_ view: SCNView, context: Context) {
-        view.scene = StageSceneBuilder.scene(show)
+    func updateNSView(_ view: SpatialStageView, context: Context) {
+        view.onOrigin = onOrigin
+        view.onAngle = onAngle
+        view.scene = StageSceneBuilder.scene(show, looks: looks, effect: effect)
+    }
+}
+
+final class SpatialStageView: SCNView {
+    var onOrigin: ((Double, Double, Double) -> Void)?
+    var onAngle: ((Double) -> Void)?
+    private var drag: String?
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let hits = hitTest(point, options: nil)
+        drag = hits.first { $0.node.name == "spatial-origin" || $0.node.name == "spatial-arrow" }?.node.name
+        if drag == nil { super.mouseDown(with: event) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag, let venue = pointOnPlane(convert(event.locationInWindow, from: nil)) else {
+            super.mouseDragged(with: event)
+            return
+        }
+        if drag == "spatial-origin" {
+            let height = event.modifierFlags.contains(.shift) ? venue.z : (origin()?.z ?? venue.z)
+            onOrigin?(venue.x, venue.y, height)
+        } else if let origin = origin() {
+            onAngle?(atan2(venue.y - origin.y, venue.x - origin.x) * 180 / .pi)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if drag == nil { super.mouseUp(with: event) }
+        drag = nil
+    }
+
+    private func origin() -> SpatialMath.Point? {
+        guard let node = scene?.rootNode.childNode(withName: "spatial-origin", recursively: true) else { return nil }
+        return SpatialMath.Point(x: Double(node.position.x) * 1000, y: Double(node.position.z) * 1000, z: Double(node.position.y) * 1000)
+    }
+
+    private func pointOnPlane(_ point: CGPoint) -> SpatialMath.Point? {
+        let near = unprojectPoint(SCNVector3(point.x, point.y, 0))
+        let far = unprojectPoint(SCNVector3(point.x, point.y, 1))
+        let plane = CGFloat(origin()?.z ?? 0) / 1000
+        let dy = far.y - near.y
+        guard abs(dy) > 0.000_1 else { return nil }
+        let t = (plane - near.y) / dy
+        let x = near.x + (far.x - near.x) * t
+        let z = near.z + (far.z - near.z) * t
+        return SpatialMath.Point(x: Double(x) * 1000, y: Double(z) * 1000, z: Double(plane) * 1000)
     }
 }
 
 enum StageSceneBuilder {
-    static func scene(_ show: Show) -> SCNScene {
+    static func scene(_ show: Show, looks: [String: FixtureLook] = [:], effect: CueEffect? = nil) -> SCNScene {
         let scene = SCNScene()
         let room = PlotMath.room(show)
         let floor = SCNBox(width: CGFloat(room.widthMM / 1000), height: 0.05, length: CGFloat(room.depthMM / 1000), chamferRadius: 0)
@@ -217,8 +390,37 @@ enum StageSceneBuilder {
                     }
                 }
             }
-            node.geometry?.firstMaterial?.diffuse.contents = NSColor.systemOrange
+            let look = looks[mark.id]
+            let dimmer = CGFloat(look?.dimmer ?? 0.35)
+            node.geometry?.firstMaterial?.diffuse.contents = NSColor(
+                calibratedRed: CGFloat(look?.red ?? 1) * dimmer,
+                green: CGFloat(look?.green ?? 0.55) * dimmer,
+                blue: CGFloat(look?.blue ?? 0.15) * dimmer,
+                alpha: 1
+            )
             scene.rootNode.addChildNode(node)
+        }
+        if let effect, effect.kind.usesVenue {
+            let room = PlotMath.room(show)
+            let origin = SpatialMath.Point(
+                x: effect.originXMM ?? room.widthMM * 0.5,
+                y: effect.originYMM ?? room.depthMM * 0.5,
+                z: effect.originZMM ?? room.heightMM * 0.5
+            )
+            let end = SpatialMath.arrowEnd(origin: origin, angleDegrees: effect.angle, elevationDegrees: effect.elevation, length: room.widthMM * 0.18)
+            for step in 0...6 {
+                let t = Double(step) / 6
+                let sphere = SCNSphere(radius: step == 0 || step == 6 ? 0.12 : 0.035)
+                let node = SCNNode(geometry: sphere)
+                node.position = SCNVector3(
+                    (origin.x + (end.x - origin.x) * t) / 1000,
+                    (origin.z + (end.z - origin.z) * t) / 1000,
+                    (origin.y + (end.y - origin.y) * t) / 1000
+                )
+                node.name = step == 0 ? "spatial-origin" : (step == 6 ? "spatial-arrow" : nil)
+                node.geometry?.firstMaterial?.diffuse.contents = NSColor.systemYellow
+                scene.rootNode.addChildNode(node)
+            }
         }
         let camera = SCNNode()
         camera.camera = SCNCamera()

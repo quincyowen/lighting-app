@@ -856,7 +856,7 @@ struct CueEditor: View {
             LinkEditor(links: cue.links) { links in
                 session.updateCue(cue.id) { $0.links = links }
             }
-            CueEffectEditor(effects: cue.effects) { body in
+            CueEffectEditor(effects: cue.effects, previewingID: session.previewingEffectID, onPreview: { session.toggleSpatialPreview($0) }) { body in
                 session.updateCue(cue.id) { body(&$0.effects) }
             }
         }

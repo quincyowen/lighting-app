@@ -28,6 +28,7 @@ final class ShowSession: ObservableObject {
     @Published var selectedFixtureIDs: Set<String> = []
     @Published var selectedPlaybackID: String?
     @Published var selectedCueID: String?
+    @Published var previewingEffectID: String?
     @Published var status = "Loopback"
     @Published var learningText: String?
     @Published var alertText: String?
@@ -186,8 +187,53 @@ final class ShowSession: ObservableObject {
         // Publishing that again retriggers layout forever.
         guard copy != show else { return }
         show = copy
+        syncSpatialPreview()
         scheduleRebuild()
         markDirty()
+    }
+
+    var spatialEffect: CueEffect? {
+        if let id = previewingEffectID {
+            if let effect = show.cues.flatMap(\.effects).first(where: { $0.id == id }) { return effect }
+            if let effect = show.presets.flatMap(\.effects).first(where: { $0.id == id }) { return effect }
+        }
+        if let cue = show.cues.first(where: { $0.id == selectedCueID }) {
+            return cue.effects.first { $0.kind.usesVenue }
+        }
+        return nil
+    }
+
+    func updateSpatialEffect(_ body: (inout CueEffect) -> Void) {
+        guard let current = spatialEffect else { return }
+        if let cue = show.cues.first(where: { $0.effects.contains { $0.id == current.id } }) {
+            updateCue(cue.id) { cue in
+                guard let index = cue.effects.firstIndex(where: { $0.id == current.id }) else { return }
+                body(&cue.effects[index])
+            }
+            return
+        }
+        edit { show in
+            guard let presetIndex = show.presets.firstIndex(where: { $0.effects.contains { $0.id == current.id } }),
+                  let index = show.presets[presetIndex].effects.firstIndex(where: { $0.id == current.id }) else { return }
+            body(&show.presets[presetIndex].effects[index])
+        }
+    }
+
+    func toggleSpatialPreview(_ effect: CueEffect) {
+        if previewingEffectID == effect.id {
+            previewingEffectID = nil
+            host.setSpatialPreview(nil)
+        } else {
+            previewingEffectID = effect.id
+            host.setSpatialPreview(effect)
+        }
+    }
+
+    private func syncSpatialPreview() {
+        guard let id = previewingEffectID else { return }
+        let effect = show.cues.flatMap(\.effects).first { $0.id == id }
+            ?? show.presets.flatMap(\.effects).first { $0.id == id }
+        host.setSpatialPreview(effect)
     }
 
     func moveFixture(_ id: String, x: Double, y: Double) {
