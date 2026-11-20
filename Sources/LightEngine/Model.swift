@@ -525,6 +525,8 @@ public struct Fixture: Codable, Equatable {
     public var layerID: String?
     /// Address as written in the MVR file. The console address may differ when the file would overlap.
     public var mvrAddress: Int?
+    /// What this unit is for on the plot, such as "front wash".
+    public var purpose: String?
 
     public init(
         id: String,
@@ -540,7 +542,8 @@ public struct Fixture: Codable, Equatable {
         heightMM: Double? = nil,
         mvrUUID: String? = nil,
         layerID: String? = nil,
-        mvrAddress: Int? = nil
+        mvrAddress: Int? = nil,
+        purpose: String? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -556,11 +559,12 @@ public struct Fixture: Codable, Equatable {
         self.mvrUUID = mvrUUID
         self.layerID = layerID
         self.mvrAddress = mvrAddress
+        self.purpose = purpose
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, universe, address, neverMoveInBlack, stageX, stageY
-        case rotation, heightMM, mvrUUID, layerID, mvrAddress
+        case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
         case typeID = "type"
         case modeID = "mode"
     }
@@ -581,6 +585,7 @@ public struct Fixture: Codable, Equatable {
         mvrUUID = try c.decodeIfPresent(String.self, forKey: .mvrUUID)
         layerID = try c.decodeIfPresent(String.self, forKey: .layerID)
         mvrAddress = try c.decodeIfPresent(Int.self, forKey: .mvrAddress)
+        purpose = try c.decodeIfPresent(String.self, forKey: .purpose)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -599,6 +604,7 @@ public struct Fixture: Codable, Equatable {
         try c.encodeIfPresent(mvrUUID, forKey: .mvrUUID)
         try c.encodeIfPresent(layerID, forKey: .layerID)
         try c.encodeIfPresent(mvrAddress, forKey: .mvrAddress)
+        try c.encodeIfPresent(purpose, forKey: .purpose)
     }
 }
 

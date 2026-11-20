@@ -5,12 +5,54 @@ public struct StageScene: Codable, Equatable {
     public var classes: [StageClass]
     public var focusPoints: [StageFocus]
     public var references: [StageReference]
+    public var room: StageRoom?
+    public var pipes: [StagePipe]?
 
-    public init(layers: [StageLayer] = [], classes: [StageClass] = [], focusPoints: [StageFocus] = [], references: [StageReference] = []) {
+    public init(
+        layers: [StageLayer] = [],
+        classes: [StageClass] = [],
+        focusPoints: [StageFocus] = [],
+        references: [StageReference] = [],
+        room: StageRoom? = nil,
+        pipes: [StagePipe]? = nil
+    ) {
         self.layers = layers
         self.classes = classes
         self.focusPoints = focusPoints
         self.references = references
+        self.room = room
+        self.pipes = pipes
+    }
+}
+
+public struct StageRoom: Codable, Equatable {
+    public var widthMM: Double
+    public var depthMM: Double
+    public var heightMM: Double
+    public init(widthMM: Double, depthMM: Double, heightMM: Double) {
+        self.widthMM = widthMM
+        self.depthMM = depthMM
+        self.heightMM = heightMM
+    }
+    public static let `default` = StageRoom(widthMM: 12_000, depthMM: 8_000, heightMM: 6_000)
+}
+
+public struct StagePipe: Codable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var xMM: Double
+    public var yMM: Double
+    public var zMM: Double
+    public var lengthMM: Double
+    public var kind: String
+    public init(id: String, name: String, xMM: Double, yMM: Double, zMM: Double, lengthMM: Double, kind: String) {
+        self.id = id
+        self.name = name
+        self.xMM = xMM
+        self.yMM = yMM
+        self.zMM = zMM
+        self.lengthMM = lengthMM
+        self.kind = kind
     }
 }
 
@@ -173,6 +215,12 @@ public enum MVRArchive {
             for reference in scene?.references ?? [] {
                 let tag = reference.kind == "truss" ? "Truss" : "SceneObject"
                 body += "        <\(tag) name=\"\(escape(reference.name))\" uuid=\"\(escape(reference.id))\"><Matrix>{1,0,0}{0,1,0}{0,0,1}{\(reference.x),\(reference.y),\(reference.z)}</Matrix></\(tag)>\n"
+            }
+            if layer.id == layers.first?.id {
+                for pipe in scene?.pipes ?? [] {
+                    let tag = pipe.kind == "truss" ? "Truss" : "Truss"
+                    body += "        <\(tag) name=\"\(escape(pipe.name))\" uuid=\"\(escape(pipe.id))\"><Matrix>{1,0,0}{0,1,0}{0,0,1}{\(pipe.xMM),\(pipe.yMM),\(pipe.zMM)}</Matrix></\(tag)>\n"
+                }
             }
             body += "      </ChildList></Layer>\n"
         }

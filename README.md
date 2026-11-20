@@ -227,6 +227,8 @@ libMVRgdtf (https://github.com/mvrdevelopment/libMVRgdtf) is the GDTF group's C+
 
 GDTF Share's public API allows an application to log in with a user-supplied account, list revisions, and download a file. The app builds those requests and shows the required “Powered by GDTF” credit. It does not store a password, and it does not ship a GDTF catalog.
 
+The Plot section draws top and front views from the live patch, with each fixture labelled by purpose, universe, address, mode, and channel count. The symbol size comes from the GDTF model. A PDF holds the plot and the instrument schedule. The same positions feed a SceneKit stage: room size, pipes, truss, focus points, and fixture meshes from a GDTF 3DS or glTF file when one is in the package, otherwise the model bounding box. Volumetric beams are left to an external visualiser on the Art-Net or sACN output. The 3D reader is original Swift, not BlenderDMX.
+
 ## What's next
 
 - An MCP server that exposes GO, fader, and the state snapshot as tools.
