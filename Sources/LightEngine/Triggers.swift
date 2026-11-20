@@ -13,6 +13,13 @@ public enum TriggerCommand: Equatable {
     case grandMaster(Double)
     case page(Int)
     case cueNamed(String)
+    /// Release every other running playback, then go this one.
+    case swap(String)
+    case selectGroup(String)
+    /// Start or stop a stored effect by id.
+    case effect(String, Bool)
+    /// Run the linked actions stored on a cue.
+    case macro(String)
 }
 
 public struct MIDIEvent: Equatable {

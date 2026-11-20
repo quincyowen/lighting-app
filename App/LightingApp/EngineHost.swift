@@ -22,6 +22,7 @@ final class EngineHost {
     private var programmer: [FixtureAttribute: Double] = [:]
     private var timer: DispatchSourceTimer?
     private var spatialPreview: CueEffect?
+    private var fallbackHotkeys: [HotkeyBinding] = []
     var onFrame: ((Frame) -> Void)?
 
     init(show: Show) throws {
@@ -48,6 +49,26 @@ final class EngineHost {
         try queue.sync {
             try installLocked(show)
         }
+    }
+
+    func setHotkeyFallback(_ bindings: [HotkeyBinding]) {
+        queue.sync { fallbackHotkeys = bindings }
+    }
+
+    func setHotkeys(_ bindings: [HotkeyBinding], locked: Bool) {
+        queue.sync { engine.setHotkeys(bindings, locked: locked) }
+    }
+
+    func learnHotkey(_ request: HotkeyLearn) {
+        queue.sync { engine.learnHotkey(request) }
+    }
+
+    func cancelHotkeyLearn() {
+        queue.sync { engine.cancelHotkeyLearn() }
+    }
+
+    func handleHotkey(_ chord: HotkeyChord, down: Bool) throws -> Engine.HotkeyEventResult {
+        try queue.sync { try engine.handleHotkey(chord, down: down) }
     }
 
     func setSpatialPreview(_ effect: CueEffect?) {
@@ -209,6 +230,7 @@ final class EngineHost {
         engine.setGrandMaster(master)
         engine.setBlackout(blackout)
         engine.setSpatialPreview(spatialPreview)
+        engine.setHotkeys(show.hotkeys.isEmpty ? fallbackHotkeys : show.hotkeys, locked: show.hotkeysLocked)
         self.output.close()
         self.output = output
         self.engine = engine

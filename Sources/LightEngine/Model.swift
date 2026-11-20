@@ -1531,6 +1531,12 @@ public struct Show: Codable, Equatable {
     public var midi: [MIDIBinding]
     /// Layers, classes, focus points, and reference geometry from an MVR scene.
     public var scene: StageScene?
+    /// Empty means the console uses the global default set instead of a show-specific map.
+    public var hotkeys: [HotkeyBinding]
+    /// Volunteers can still use the keys. They cannot learn or delete them.
+    public var hotkeysLocked: Bool
+    /// Also listen while another app is in front. Requires Accessibility permission.
+    public var globalHotkeys: Bool
 
     public init(
         name: String,
@@ -1543,7 +1549,10 @@ public struct Show: Codable, Equatable {
         playbacks: [Playback],
         pages: [Page] = [],
         midi: [MIDIBinding] = [],
-        scene: StageScene? = nil
+        scene: StageScene? = nil,
+        hotkeys: [HotkeyBinding] = [],
+        hotkeysLocked: Bool = false,
+        globalHotkeys: Bool = false
     ) {
         self.name = name
         self.settings = settings
@@ -1556,10 +1565,14 @@ public struct Show: Codable, Equatable {
         self.pages = pages
         self.midi = midi
         self.scene = scene
+        self.hotkeys = hotkeys
+        self.hotkeysLocked = hotkeysLocked
+        self.globalHotkeys = globalHotkeys
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi, scene
+        case hotkeys, hotkeysLocked, globalHotkeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -1575,6 +1588,9 @@ public struct Show: Codable, Equatable {
         pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
         midi = try c.decodeIfPresent([MIDIBinding].self, forKey: .midi) ?? []
         scene = try c.decodeIfPresent(StageScene.self, forKey: .scene)
+        hotkeys = try c.decodeIfPresent([HotkeyBinding].self, forKey: .hotkeys) ?? []
+        hotkeysLocked = try c.decodeIfPresent(Bool.self, forKey: .hotkeysLocked) ?? false
+        globalHotkeys = try c.decodeIfPresent(Bool.self, forKey: .globalHotkeys) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1590,6 +1606,9 @@ public struct Show: Codable, Equatable {
         try c.encode(pages, forKey: .pages)
         try c.encode(midi, forKey: .midi)
         try c.encodeIfPresent(scene, forKey: .scene)
+        if !hotkeys.isEmpty { try c.encode(hotkeys, forKey: .hotkeys) }
+        if hotkeysLocked { try c.encode(hotkeysLocked, forKey: .hotkeysLocked) }
+        if globalHotkeys { try c.encode(globalHotkeys, forKey: .globalHotkeys) }
     }
 
     public static func load(from url: URL) throws -> Show {

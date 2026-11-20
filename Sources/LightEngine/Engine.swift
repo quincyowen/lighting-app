@@ -82,6 +82,9 @@ public final class Engine {
     public static let previewOwnerID = "@preview"
     private let programmerPriority = 1_000_000
     private var spatialPreview: CueEffect?
+    private var hotkeys = HotkeyRouter()
+    /// Last group a hotkey selected. The app reads this to highlight the stage.
+    public private(set) var hotkeyGroupID: String?
 
     public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
         self.show = show
@@ -96,6 +99,70 @@ public final class Engine {
         lastPreSafety = index.defaults
         lastFinal = index.defaults
         currentPage = show.pages.first?.id
+        hotkeys = HotkeyRouter(bindings: show.hotkeys, locked: show.hotkeysLocked)
+    }
+
+    public func setHotkeys(_ bindings: [HotkeyBinding], locked: Bool) {
+        hotkeys.replace(bindings, locked: locked)
+    }
+
+    public func learnHotkey(_ request: HotkeyLearn) {
+        hotkeys.learn(request)
+    }
+
+    public func cancelHotkeyLearn() {
+        hotkeys.cancelLearn()
+    }
+
+    public func hotkeyConflicts() -> [HotkeyConflict] {
+        hotkeys.conflicts()
+    }
+
+    public var hotkeyLearning: HotkeyLearn? { hotkeys.learning }
+
+    public struct HotkeyEventResult: Equatable {
+        public var commands: [TriggerCommand]
+        public var bindings: [HotkeyBinding]
+        public var learned: Bool
+        public var learning: Bool
+    }
+
+    /// Learn mode stores the chord and does not fire it. A locked map still fires keys.
+    public func handleHotkey(_ chord: HotkeyChord, down: Bool) throws -> HotkeyEventResult {
+        if hotkeys.capture(chord, down: down) {
+            return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
+        }
+        let commands = hotkeys.commands(for: chord, down: down)
+        for command in commands {
+            try perform(command)
+        }
+        return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
+    }
+
+    /// Release every other running playback, then go this one.
+    public func swap(_ id: String) throws {
+        for other in show.playbacks where other.id != id {
+            if runtimes[other.id]?.active == true {
+                beginRelease(other.id, duration: 0)
+            }
+        }
+        try go(id)
+    }
+
+    public func runCueLinks(_ cueID: String) throws {
+        guard index.cues[cueID] != nil else { throw LightError("Unknown cue \(cueID)") }
+        fireCueLinks(cueID, when: .activate, chain: [])
+        render()
+    }
+
+    public func setEffectRunning(_ id: String, _ on: Bool) {
+        if on {
+            let effect = show.cues.lazy.flatMap(\.effects).first { $0.id == id }
+                ?? show.presets.lazy.flatMap(\.effects).first { $0.id == id }
+            if let effect { setSpatialPreview(effect) }
+        } else if spatialPreview?.id == id {
+            setSpatialPreview(nil)
+        }
     }
 
     // MARK: Clock
@@ -898,6 +965,10 @@ public final class Engine {
         case .grandMaster(let value): setGrandMaster(value)
         case .page(let id): try setPage(id)
         case .cueNamed(let name): try goCue(named: name)
+        case .swap(let id): try swap(id)
+        case .selectGroup(let id): hotkeyGroupID = id
+        case .effect(let id, let on): setEffectRunning(id, on)
+        case .macro(let id): try runCueLinks(id)
         }
     }
 

@@ -29,6 +29,9 @@ final class ShowSession: ObservableObject {
     @Published var selectedPlaybackID: String?
     @Published var selectedCueID: String?
     @Published var previewingEffectID: String?
+    @Published var showHotkeyMap = false
+    @Published var hotkeyLearnText: String?
+    @Published var globalHotkeyDefaults: [HotkeyBinding] = []
     @Published var status = "Loopback"
     @Published var learningText: String?
     @Published var alertText: String?
@@ -56,6 +59,8 @@ final class ShowSession: ObservableObject {
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
     private let osc = OSCListener()
+    nonisolated(unsafe) private var localHotkeyMonitor: Any?
+    nonisolated(unsafe) private var globalHotkeyMonitor: Any?
     private var oscPort: Int
     private static let lastPathKey = "lighting.lastShowPath"
     private static let lockKey = "lighting.locked"
@@ -150,11 +155,85 @@ final class ShowSession: ObservableObject {
             Task { @MainActor in self?.oscStatus = text }
         }
         osc.start(port: working.settings.oscPort)
+        globalHotkeyDefaults = HotkeyStore.load()
+        if working.hotkeys.isEmpty {
+            host.setHotkeyFallback(globalHotkeyDefaults)
+            host.setHotkeys(globalHotkeyDefaults, locked: working.hotkeysLocked)
+        }
+        startHotkeyMonitor()
     }
 
     deinit {
         midi.stop()
         osc.stop()
+        stopHotkeyMonitor()
+    }
+
+    var activeHotkeys: [HotkeyBinding] {
+        HotkeyMap.resolved(show: show.hotkeys, defaults: globalHotkeyDefaults)
+    }
+
+    var canEditHotkeys: Bool { !locked && !show.hotkeysLocked }
+
+    var hotkeyConflicts: [HotkeyConflict] { HotkeyMap.conflicts(in: activeHotkeys) }
+
+    func restartHotkeyMonitor() {
+        stopHotkeyMonitor()
+        startHotkeyMonitor()
+    }
+
+    private nonisolated func startHotkeyMonitor() {
+        localHotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self else { return event }
+            let swallow = MainActor.assumeIsolated { self.takeHotkey(event, global: false) }
+            return swallow ? nil : event
+        }
+        let globalOn = MainActor.assumeIsolated { show.globalHotkeys && HotkeyAccess.trusted }
+        if globalOn {
+            globalHotkeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+                MainActor.assumeIsolated { _ = self?.takeHotkey(event, global: true) }
+            }
+        }
+    }
+
+    private nonisolated func stopHotkeyMonitor() {
+        if let localHotkeyMonitor { NSEvent.removeMonitor(localHotkeyMonitor) }
+        if let globalHotkeyMonitor { NSEvent.removeMonitor(globalHotkeyMonitor) }
+        localHotkeyMonitor = nil
+        globalHotkeyMonitor = nil
+    }
+
+    private func takeHotkey(_ event: NSEvent, global: Bool) -> Bool {
+        if event.isARepeat { return false }
+        if global {
+            guard show.globalHotkeys else { return false }
+            if NSApp.isActive && (mode != .live || Self.isTyping) { return false }
+        } else {
+            guard mode == .live, NSApp.isActive, !Self.isTyping else { return false }
+        }
+        guard let chord = HotkeyChord(event: event) else { return false }
+        let down = event.type == .keyDown
+        do {
+            let result = try host.handleHotkey(chord, down: down)
+            if result.learned {
+                show.hotkeys = result.bindings
+                hotkeyLearnText = nil
+                markDirty()
+                status = "Saved \(chord.label)"
+            }
+            for command in result.commands {
+                if case .selectGroup(let id) = command { selectGroup(id) }
+            }
+            return result.learned || result.learning || !result.commands.isEmpty
+        } catch {
+            status = "\(error)"
+            return true
+        }
+    }
+
+    private static var isTyping: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        return responder is NSTextView || responder is NSTextField
     }
 
     var playbackOrder: [String] { show.playbacks.map(\.id) }
@@ -905,6 +984,73 @@ final class ShowSession: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         perform { try $0.goCue(named: trimmed) }
+    }
+
+    func learnHotkey(_ request: HotkeyLearn) {
+        guard canEditHotkeys else {
+            status = "Hotkeys are locked."
+            return
+        }
+        if show.hotkeys.isEmpty {
+            show.hotkeys = activeHotkeys
+            host.setHotkeys(show.hotkeys, locked: show.hotkeysLocked)
+        }
+        host.learnHotkey(request)
+        hotkeyLearnText = "Press a key for \(request.action.rawValue)"
+        showHotkeyMap = true
+    }
+
+    func cancelHotkeyLearn() {
+        host.cancelHotkeyLearn()
+        hotkeyLearnText = nil
+    }
+
+    func setHotkeysLocked(_ on: Bool) {
+        guard !locked else { return }
+        show.hotkeysLocked = on
+        host.setHotkeys(activeHotkeys, locked: on)
+        if on { hotkeyLearnText = nil }
+        markDirty()
+    }
+
+    func setGlobalHotkeys(_ on: Bool) {
+        guard canEditHotkeys else { return }
+        show.globalHotkeys = on
+        if on && !HotkeyAccess.trusted { HotkeyAccess.prompt() }
+        restartHotkeyMonitor()
+        markDirty()
+        status = on
+            ? (HotkeyAccess.trusted ? "Background hotkeys on." : "macOS needs Accessibility permission for background hotkeys.")
+            : "Background hotkeys off."
+    }
+
+    func saveHotkeysAsDefault() {
+        guard canEditHotkeys else { return }
+        do {
+            try HotkeyStore.save(activeHotkeys)
+            globalHotkeyDefaults = activeHotkeys
+            host.setHotkeyFallback(globalHotkeyDefaults)
+            status = "Saved the global hotkey set."
+        } catch {
+            status = "Could not save the global hotkey set."
+        }
+    }
+
+    func useGlobalHotkeys() {
+        guard canEditHotkeys else { return }
+        show.hotkeys = globalHotkeyDefaults
+        host.setHotkeys(show.hotkeys, locked: show.hotkeysLocked)
+        markDirty()
+        status = "Loaded the global hotkey set into this show."
+    }
+
+    func deleteHotkey(_ id: String) {
+        guard canEditHotkeys else { return }
+        var list = activeHotkeys
+        list.removeAll { $0.id == id }
+        show.hotkeys = list
+        host.setHotkeys(list, locked: show.hotkeysLocked)
+        markDirty()
     }
 
     func learn(action: MIDIAction, playback: String? = nil, cue: String? = nil) {

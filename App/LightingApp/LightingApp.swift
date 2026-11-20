@@ -161,9 +161,11 @@ struct RootView: View {
             }
             Text(session.oscStatus)
             Text(session.midiSources == 0 ? "MIDI waiting for a source" : "MIDI sources \(session.midiSources)")
-            if let learning = session.learningText {
+            if let learning = session.hotkeyLearnText ?? session.learningText {
                 Text(learning).foregroundStyle(ConsoleTheme.go)
-                Button("Cancel") { session.cancelLearn() }
+                Button("Cancel") {
+                    if session.hotkeyLearnText != nil { session.cancelHotkeyLearn() } else { session.cancelLearn() }
+                }
                     .buttonStyle(.plain)
                     .foregroundStyle(ConsoleTheme.secondary)
             }

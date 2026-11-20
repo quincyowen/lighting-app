@@ -36,6 +36,12 @@ struct LiveView: View {
             .frame(width: 360)
             .background(ConsoleTheme.panel)
         }
+        .overlay(alignment: .topTrailing) {
+            if session.showHotkeyMap {
+                HotkeyMapView()
+                    .padding(12)
+            }
+        }
         .focusable()
         .onKeyPress(.space) {
             session.go()
@@ -59,6 +65,8 @@ struct LiveView: View {
                 }
             }
             Spacer()
+            Button("Keys") { session.showHotkeyMap.toggle() }
+                .buttonStyle(ConsoleChipStyle(selected: session.showHotkeyMap))
             if session.locked {
                 Text("Volunteer")
                     .font(.caption.weight(.bold))
