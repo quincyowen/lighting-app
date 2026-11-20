@@ -303,7 +303,7 @@ final class ShowSession: ObservableObject {
     func makeCustomCopy(of source: FixtureType) -> FixtureType {
         var copy = show
         let taken = Set(copy.fixtureTypes.map(\.id)).union(userProfiles.map(\.id))
-        let created = ProfileCopy.duplicate(source, name: "\(source.name) copy", taken: taken)
+        let created = ProfileCopy.duplicate(source, name: "", taken: taken)
         copy.fixtureTypes.append(created)
         if let index = userProfiles.firstIndex(where: { $0.id == created.id }) {
             userProfiles[index] = created

@@ -32,13 +32,11 @@ struct ProfileStudio: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("In this show").font(.caption.weight(.bold))
                 ForEach(session.show.fixtureTypes, id: \.id) { type in
-                    Button(type.name) { loadShow(type) }
-                        .buttonStyle(ConsoleChipStyle(selected: draft.id == type.id))
+                    profileRow(type, load: { loadShow(type) })
                 }
                 Text("Templates").font(.caption.weight(.bold)).padding(.top, 8)
                 ForEach(FixtureTemplates.all, id: \.id) { type in
-                    Button(type.name) { loadTemplate(type) }
-                        .buttonStyle(ConsoleChipStyle(selected: draft.id == type.id))
+                    profileRow(type, load: { loadTemplate(type) })
                 }
                 Text("Your library").font(.caption.weight(.bold)).padding(.top, 8)
                 if session.userProfiles.isEmpty {
@@ -58,13 +56,8 @@ struct ProfileStudio: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if readOnly {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("This profile is read-only. The original stays as it was imported or shipped.")
-                            .font(.caption)
-                            .foregroundStyle(ConsoleTheme.secondary)
-                        Button(ProfileCopy.editPrompt) { makeCopy() }
-                            .buttonStyle(ConsoleChipStyle(selected: true))
-                    }
+                    Button("Edit") { edit(draft) }
+                        .buttonStyle(ConsoleChipStyle(selected: true))
                 }
                 if let source = draft.sourceName {
                     Text("Copied from \(source)")
@@ -316,21 +309,33 @@ struct ProfileStudio: View {
         load(template)
     }
 
+    private func profileRow(_ type: FixtureType, load: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button(type.name, action: load)
+                .buttonStyle(ConsoleChipStyle(selected: draft.id == type.id))
+            if ProfileCopy.isReadOnly(type) {
+                Button("Edit") { edit(type) }
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+            }
+        }
+    }
+
     private func load(_ type: FixtureType) {
         draft = type
         modeIndex = 0
         channelIndex = 0
-        message = ProfileCopy.isReadOnly(type) ? ProfileCopy.editPrompt : ""
+        message = ""
     }
 
-    private func makeCopy() {
-        let sourceID = draft.id
-        let source = draft
-        let created = session.makeCustomCopy(of: source)
-        draft = created
-        message = "Custom copy of \(source.name). The original is unchanged."
-        guard session.show.fixtures.contains(where: { $0.typeID == sourceID }) else { return }
-        repointSourceID = sourceID
+    private func edit(_ type: FixtureType) {
+        guard ProfileCopy.isReadOnly(type) else {
+            load(type)
+            return
+        }
+        let created = session.makeCustomCopy(of: type)
+        load(created)
+        guard session.show.fixtures.contains(where: { $0.typeID == type.id }) else { return }
+        repointSourceID = type.id
         offerRepoint = true
     }
 

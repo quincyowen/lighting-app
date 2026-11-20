@@ -9,12 +9,16 @@ public enum ProfileCopy {
         type.origin != .custom
     }
 
+    public static func customName(for name: String) -> String {
+        "\(name) (Custom)"
+    }
+
     /// Full duplicate: modes, channels, ranges, wheels, beams, and physical data.
     /// The copy gets its own id, an editable name, and a link back to `source`.
     public static func duplicate(_ source: FixtureType, name: String, taken: Set<String>) -> FixtureType {
         var copy = source
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        copy.name = label.isEmpty ? "\(source.name) copy" : label
+        copy.name = label.isEmpty ? customName(for: source.name) : label
         var reserved = taken
         reserved.insert(source.id)
         copy.id = uniqueID(slug(copy.name), taken: reserved)

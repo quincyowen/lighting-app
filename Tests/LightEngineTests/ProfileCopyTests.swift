@@ -53,7 +53,7 @@ final class ProfileCopyTests: XCTestCase {
         let source = FixtureTemplates.named("generic-led-bar")!
         var types = [source]
         let copy = ProfileCopy.addCopy(source, name: "", to: &types)
-        XCTAssertEqual(copy.name, "\(source.name) copy")
+        XCTAssertEqual(copy.name, "\(source.name) (Custom)")
         var fixtures = [
             Fixture(id: "bar-1", typeID: source.id, modeID: "7cell", universe: 1, address: 1),
             Fixture(id: "bar-2", typeID: source.id, modeID: "7cell", universe: 1, address: 30),
