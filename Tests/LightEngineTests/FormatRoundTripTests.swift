@@ -57,8 +57,12 @@ final class FormatRoundTripTests: XCTestCase {
         XCTAssertEqual(show.fixtures.first?.modeID.isEmpty, false)
         let exported = String(decoding: try XCTUnwrap(ZipArchive.extract(MVRArchive.zip(show))["GeneralSceneDescription.xml"]), as: UTF8.self)
         XCTAssertEqual(exported.components(separatedBy: "<Fixture ").count - 1, 7)
-        XCTAssertTrue(exported.contains("<Address break=\"0\">0</Address>"))
+        XCTAssertTrue(exported.contains("<Address break=\"0\">\(show.fixtures[0].address)</Address>"))
         XCTAssertTrue(exported.contains("Design Layer-1"))
+        let files = try ZipArchive.extract(MVRArchive.zip(show))
+        let spec = MVRArchive.gdtfFileName(show.fixtureTypes.first)
+        XCTAssertNotNil(files[spec])
+        XCTAssertTrue(exported.contains("<GDTFSpec>\(spec)</GDTFSpec>"))
     }
 
     func testMVRFocusTrussAndSceneObject() throws {
@@ -100,6 +104,46 @@ final class FormatRoundTripTests: XCTestCase {
         XCTAssertEqual(received, file)
         let show = try MVRArchive.read(received)
         XCTAssertEqual(show.fixtures.count, 7)
+    }
+
+    func testExportOpensWithTheSameShapeBlenderDMXImports() throws {
+        let type = FixtureType(id: "wash", name: "Wash", modes: [
+            FixtureMode(id: "mode", name: "DMX Mode", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ])
+        let show = Show(
+            name: "Plot",
+            fixtureTypes: [type],
+            fixtures: [
+                Fixture(id: "a", name: "Front", typeID: "wash", modeID: "mode", universe: 2, address: 1, stageX: 0.25, stageY: 0.5, heightMM: 4000),
+            ],
+            cues: [],
+            playbacks: [],
+            scene: StageScene(room: StageRoom(widthMM: 10_000, depthMM: 8_000, heightMM: 6_000))
+        )
+        let archive = MVRArchive.zip(show)
+        let files = try ZipArchive.extract(archive)
+        let xml = String(decoding: try XCTUnwrap(files["GeneralSceneDescription.xml"]), as: UTF8.self)
+        XCTAssertTrue(xml.contains("<GDTFSpec>wash.gdtf</GDTFSpec>"))
+        XCTAssertTrue(xml.contains("<GDTFMode>DMX Mode</GDTFMode>"))
+        XCTAssertTrue(xml.contains("<Address break=\"0\">513</Address>"))
+        XCTAssertNotNil(files["wash.gdtf"])
+        let gdtfXML = String(decoding: try XCTUnwrap(ZipArchive.extract(try XCTUnwrap(files["wash.gdtf"]))["description.xml"]), as: UTF8.self)
+        XCTAssertTrue(gdtfXML.contains("Name=\"DMX Mode\""))
+        let again = try MVRArchive.read(archive)
+        XCTAssertEqual(again.fixtures.first?.universe, 2)
+        XCTAssertEqual(again.fixtures.first?.address, 1)
+        XCTAssertEqual(again.fixtures.first?.modeID, "dmx-mode")
+        XCTAssertEqual(BlenderDMXLink.artNetPortAddress(showUniverse: 1), 0)
+        XCTAssertEqual(BlenderDMXLink.sacnUniverse(showUniverse: 2), 2)
+        let desk = LoopbackOutput()
+        let visualizer = LoopbackOutput()
+        FanoutOutput([desk, visualizer]).send(universes: [1: [255]], at: 0)
+        XCTAssertEqual(desk.universes[1]?[0], 255)
+        XCTAssertEqual(visualizer.universes[1]?[0], 255)
+        let join = MVRXchange.join(stationName: "Lighting", stationUUID: "station", fileUUID: "file", fileSize: 4)
+        XCTAssertTrue(join.contains("\"Type\":\"MVR_JOIN\""))
+        XCTAssertTrue(join.contains("StationUUID"))
+        XCTAssertEqual(MVRXchange.serviceType, "_mvrxchange._tcp")
     }
 
     func testGDTFShareRequestsUseTheCallersAccount() throws {

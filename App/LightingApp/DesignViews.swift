@@ -917,6 +917,28 @@ struct OutputPane: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 140)
                 }
+                Text("Visualizer")
+                    .font(.headline)
+                Text("Sends the same DMX to BlenderDMX without moving the Storm10 ports. Art-Net universe 0 is show universe 1. sACN uses the show universe number. Start BlenderDMX and turn its input on before sending.")
+                    .font(.callout)
+                    .foregroundStyle(ConsoleTheme.secondary)
+                HStack {
+                    Button("Send to visualizer") {
+                        draft.visualizer = .artnet
+                        draft.visualizerHost = "127.0.0.1"
+                    }
+                    Picker("Link", selection: $draft.visualizer) {
+                        Text("Off").tag(VisualizerLink.none)
+                        Text("Art-Net").tag(VisualizerLink.artnet)
+                        Text("sACN").tag(VisualizerLink.sacn)
+                    }
+                    .frame(width: 220)
+                    TextField("127.0.0.1", text: $draft.visualizerHost)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 140)
+                        .disabled(draft.visualizer == .none)
+                }
+                .buttonStyle(ConsoleChipStyle(selected: false))
                 Text("Storm10 ports")
                     .font(.headline)
                 if universes.isEmpty {

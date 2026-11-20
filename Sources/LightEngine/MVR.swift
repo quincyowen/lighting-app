@@ -169,13 +169,20 @@ public enum MVRArchive {
             if let transform { points.append((uuid, transform.x, transform.y, transform.z, transform.rotation)) }
         }
         place(&fixtures, points: points)
-        var address = 1
+        var next = 1
         for index in fixtures.indices {
+            let raw = fixtures[index].mvrAddress ?? 0
+            if raw >= 1 {
+                fixtures[index].universe = (raw - 1) / 512 + 1
+                fixtures[index].address = (raw - 1) % 512 + 1
+                continue
+            }
             let type = types.first { $0.id == fixtures[index].typeID }
             let mode = type?.modes.first { $0.id == fixtures[index].modeID }
             let width = mode?.channels.reduce(0) { $0 + $1.resolution.footprint } ?? 1
-            fixtures[index].address = address
-            address += max(width, 1)
+            fixtures[index].universe = 1
+            fixtures[index].address = next
+            next += max(width, 1)
         }
         let sceneModel = StageScene(layers: stageLayers, classes: classes, focusPoints: focus, references: references)
         return Show(
@@ -198,13 +205,14 @@ public enum MVRArchive {
             for fixture in show.fixtures where fixture.layerID == nil || fixture.layerID == layer.id {
                 let type = show.fixtureTypes.first { $0.id == fixture.typeID }
                 let mode = type?.modes.first { $0.id == fixture.modeID }
-                let address = fixture.mvrAddress ?? fixture.address
-                let x = (fixture.stageX ?? 0.5) * 10_000
-                let y = (fixture.stageY ?? 0.5) * 10_000
+                let address = exportedAddress(fixture)
+                let room = show.scene?.room ?? .default
+                let x = (fixture.stageX ?? 0.5) * room.widthMM
+                let y = (fixture.stageY ?? 0.5) * room.depthMM
                 let z = fixture.heightMM ?? 0
                 body += "        <Fixture name=\"\(escape(fixture.name))\" uuid=\"\(escape(fixture.mvrUUID ?? fixture.id))\">\n"
                 body += "          <Matrix>{1,0,0}{0,1,0}{0,0,1}{\(x),\(y),\(z)}</Matrix>\n"
-                body += "          <GDTFSpec>\(escape(type?.name ?? ""))</GDTFSpec>\n"
+                body += "          <GDTFSpec>\(escape(gdtfFileName(type)))</GDTFSpec>\n"
                 body += "          <GDTFMode>\(escape(mode?.name ?? ""))</GDTFMode>\n"
                 body += "          <Addresses><Address break=\"0\">\(address)</Address></Addresses>\n"
                 body += "        </Fixture>\n"
@@ -238,11 +246,23 @@ public enum MVRArchive {
 
     public static func zip(_ show: Show) -> Data {
         var files: [(String, Data)] = [("GeneralSceneDescription.xml", Data(xml(show).utf8))]
+        var seen: Set<String> = []
         for type in show.fixtureTypes {
-            let name = "\(type.id).gdtf"
+            let name = gdtfFileName(type)
+            guard seen.insert(name).inserted else { continue }
             files.append((name, GDTFExport.zip(type)))
         }
         return ZipArchive.archive(files)
+    }
+
+    static func gdtfFileName(_ type: FixtureType?) -> String {
+        let stem = (type?.id ?? "fixture").replacingOccurrences(of: " ", with: "-")
+        return stem.lowercased().hasSuffix(".gdtf") ? stem : "\(stem).gdtf"
+    }
+
+    static func exportedAddress(_ fixture: Fixture) -> Int {
+        if let raw = fixture.mvrAddress, raw >= 1 { return raw }
+        return (max(fixture.universe, 1) - 1) * 512 + fixture.address
     }
 
     static func matrix(_ text: String) -> (rotation: Double, x: Double, y: Double, z: Double)? {

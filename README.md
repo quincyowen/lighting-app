@@ -229,6 +229,18 @@ GDTF Share's public API allows an application to log in with a user-supplied acc
 
 The Plot section draws top and front views from the live patch, with each fixture labelled by purpose, universe, address, mode, and channel count. The symbol size comes from the GDTF model. A PDF holds the plot and the instrument schedule. The same positions feed a SceneKit stage: room size, pipes, truss, focus points, and fixture meshes from a GDTF 3DS or glTF file when one is in the package, otherwise the model bounding box. Volumetric beams are left to an external visualiser on the Art-Net or sACN output. The 3D reader is original Swift, not BlenderDMX.
 
+## BlenderDMX
+
+BlenderDMX stays a separate program. This app does not include it, and none of its code is copied. Install Blender 4.2 or newer, then install the addon from [blenderdmx.eu](https://blenderdmx.eu/). The two programs share files and DMX, nothing else.
+
+**Scene.** In this app, export an MVR file. In Blender, choose Setup → Import → Import MVR Scene and open that file. The file contains each fixture’s GDTF, its mode name, its address, and its position in millimetres. An MVR saved by BlenderDMX imports here the same way: Import → MVR, or drop the file on the import menu. If a fixture has an address but no visible body, that is a limit of the GDTF inside the file. BlenderDMX’s own guide says to edit the fixture and pick a GDTF. Do the same there. Do not expect this app to embed Blender.
+
+**DMX.** Output has a “Send to visualizer” preset. It turns on a second Art-Net stream to 127.0.0.1 and leaves the Storm10 ports where they are. Show universe 1 is Art-Net universe 0, which is BlenderDMX’s first Art-Net universe. To use sACN instead, set the visualizer link to sACN and the same universe numbers on both sides. For a visualizer on another computer, type that computer’s address. The desk output is unchanged.
+
+Start BlenderDMX first and enable Art-Net or sACN input before this app starts sending. BlenderDMX’s Art-Net input listens on 0.0.0.0. If two Art-Net programs on one Mac still fight over port 6454, run Blender on another machine and put that machine’s address in the visualizer field.
+
+**MVR-xchange.** BlenderDMX can already exchange MVR files with other stations on the local network. Stations share a group name made of plain letters. This app speaks the same TCP messages (`MVR_JOIN`, `MVR_REQUEST`) and the same `_mvrxchange._tcp` service name. It does not advertise itself on the network by itself. When you want a live scene sync, put both programs in one group and exchange the MVR file. WebSocket mode uses those same messages on a `wss://` server, which is the routed option BlenderDMX documents.
+
 ## What's next
 
 - An MCP server that exposes GO, fader, and the state snapshot as tools.

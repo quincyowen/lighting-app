@@ -1015,13 +1015,22 @@ final class ShowSession: ObservableObject {
     }
 
     private static func outputSummary(_ show: Show) -> String {
+        let base: String
         switch show.settings.outputProtocol {
         case .loopback:
-            return "Output loopback — no network DMX"
+            base = "Output loopback — no network DMX"
         case .artnet:
-            return "Art-Net \(show.settings.outputHost):\(ArtNet.port)"
+            base = "Art-Net \(show.settings.outputHost):\(ArtNet.port)"
         case .sacn:
-            return show.settings.sacnMulticast ? "sACN multicast" : "sACN \(show.settings.outputHost):\(SACN.port)"
+            base = show.settings.sacnMulticast ? "sACN multicast" : "sACN \(show.settings.outputHost):\(SACN.port)"
+        }
+        switch show.settings.visualizer {
+        case .none:
+            return base
+        case .artnet:
+            return base + " · visualizer Art-Net \(show.settings.visualizerHost)"
+        case .sacn:
+            return base + " · visualizer sACN \(show.settings.visualizerHost)"
         }
     }
 

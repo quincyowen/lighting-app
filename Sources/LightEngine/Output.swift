@@ -5,6 +5,37 @@ public protocol DMXOutput: AnyObject {
     func close()
 }
 
+/// Sends one frame to every destination. Used so a visualiser can listen beside the desk.
+public final class FanoutOutput: DMXOutput {
+    public let outputs: [DMXOutput]
+
+    public init(_ outputs: [DMXOutput]) {
+        self.outputs = outputs
+    }
+
+    public func send(universes: [Int: [UInt8]], at time: Double) {
+        for output in outputs {
+            output.send(universes: universes, at: time)
+        }
+    }
+
+    public func close() {
+        for output in outputs { output.close() }
+    }
+}
+
+/// How a BlenderDMX universe lines up with a show universe.
+/// Art-Net's first universe is 0. sACN's first universe is 1. The Storm10 port map is not part of this.
+public enum BlenderDMXLink {
+    public static func artNetPortAddress(showUniverse: Int) -> Int {
+        max(0, showUniverse - 1)
+    }
+
+    public static func sacnUniverse(showUniverse: Int) -> Int {
+        max(1, showUniverse)
+    }
+}
+
 public final class LoopbackOutput: DMXOutput {
     public private(set) var universes: [Int: [UInt8]] = [:]
     public private(set) var frames = 0

@@ -1172,6 +1172,13 @@ public enum OutputProtocol: String, Codable, Equatable, CaseIterable {
     case sacn
 }
 
+/// A second DMX destination for a visualiser such as BlenderDMX. It does not replace the desk output.
+public enum VisualizerLink: String, Codable, Equatable, CaseIterable {
+    case none
+    case artnet
+    case sacn
+}
+
 /// One show universe routed to one port on a 10-port node such as an ENTTEC Storm10.
 public struct StormPortMap: Codable, Equatable {
     /// Show universe, 1-based.
@@ -1206,6 +1213,10 @@ public struct ShowSettings: Codable, Equatable {
     public var storm10: [StormPortMap]
     /// Code asked for when a locked console is unlocked for programming.
     public var adminCode: String
+    /// Extra Art-Net or sACN stream for a visualiser. The Storm10 map is not applied to it.
+    public var visualizer: VisualizerLink
+    /// Localhost or a LAN address for the visualiser. Default is this Mac.
+    public var visualizerHost: String
 
     public init(
         mibDelay: Double = 1,
@@ -1220,7 +1231,9 @@ public struct ShowSettings: Codable, Equatable {
         sacnMulticast: Bool = false,
         oscPort: Int = 8000,
         storm10: [StormPortMap] = [],
-        adminCode: String = "2468"
+        adminCode: String = "2468",
+        visualizer: VisualizerLink = .none,
+        visualizerHost: String = "127.0.0.1"
     ) {
         self.mibDelay = mibDelay
         self.mibFade = mibFade
@@ -1235,11 +1248,13 @@ public struct ShowSettings: Codable, Equatable {
         self.oscPort = oscPort
         self.storm10 = storm10
         self.adminCode = adminCode
+        self.visualizer = visualizer
+        self.visualizerHost = visualizerHost
     }
 
     private enum CodingKeys: String, CodingKey {
         case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
-        case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode
+        case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode, visualizer, visualizerHost
     }
 
     public init(from decoder: Decoder) throws {
@@ -1258,6 +1273,8 @@ public struct ShowSettings: Codable, Equatable {
         oscPort = try c.decodeIfPresent(Int.self, forKey: .oscPort) ?? defaults.oscPort
         storm10 = try c.decodeIfPresent([StormPortMap].self, forKey: .storm10) ?? []
         adminCode = try c.decodeIfPresent(String.self, forKey: .adminCode) ?? defaults.adminCode
+        visualizer = try c.decodeIfPresent(VisualizerLink.self, forKey: .visualizer) ?? .none
+        visualizerHost = try c.decodeIfPresent(String.self, forKey: .visualizerHost) ?? defaults.visualizerHost
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1275,6 +1292,8 @@ public struct ShowSettings: Codable, Equatable {
         try c.encode(oscPort, forKey: .oscPort)
         try c.encode(storm10, forKey: .storm10)
         try c.encode(adminCode, forKey: .adminCode)
+        if visualizer != .none { try c.encode(visualizer, forKey: .visualizer) }
+        if visualizerHost != "127.0.0.1" { try c.encode(visualizerHost, forKey: .visualizerHost) }
     }
 }
 
