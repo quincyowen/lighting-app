@@ -387,6 +387,15 @@ public struct FixtureMode: Codable, Equatable {
     }
 }
 
+public enum ProfileOrigin: String, Codable, Equatable {
+    /// Shipped with the app. Read-only.
+    case builtin
+    /// Brought in from a file. Read-only.
+    case imported
+    /// Written in the editor, or a custom copy of a read-only profile.
+    case custom
+}
+
 public struct FixtureType: Codable, Equatable {
     public var id: String
     public var name: String
@@ -396,6 +405,12 @@ public struct FixtureType: Codable, Equatable {
     public var modes: [FixtureMode]
     public var wheels: [FixtureWheel]
     public var physical: PhysicalData?
+    /// Built-in and imported profiles cannot be edited. A custom copy can.
+    public var origin: ProfileOrigin
+    /// Profile this one was copied from, when it is a custom copy.
+    public var sourceID: String?
+    /// Name of that source, kept so the link still reads if the source is a template rather than a show type.
+    public var sourceName: String?
 
     public init(
         id: String,
@@ -404,7 +419,10 @@ public struct FixtureType: Codable, Equatable {
         modes: [FixtureMode],
         model: String? = nil,
         wheels: [FixtureWheel] = [],
-        physical: PhysicalData? = nil
+        physical: PhysicalData? = nil,
+        origin: ProfileOrigin = .custom,
+        sourceID: String? = nil,
+        sourceName: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -413,10 +431,13 @@ public struct FixtureType: Codable, Equatable {
         self.modes = modes
         self.wheels = wheels
         self.physical = physical
+        self.origin = origin
+        self.sourceID = sourceID
+        self.sourceName = sourceName
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, model, manufacturer, modes, wheels, physical
+        case id, name, model, manufacturer, modes, wheels, physical, origin, sourceID, sourceName
     }
 
     public init(from decoder: Decoder) throws {
@@ -428,6 +449,9 @@ public struct FixtureType: Codable, Equatable {
         modes = try c.decodeIfPresent([FixtureMode].self, forKey: .modes) ?? []
         wheels = try c.decodeIfPresent([FixtureWheel].self, forKey: .wheels) ?? []
         physical = try c.decodeIfPresent(PhysicalData.self, forKey: .physical)
+        origin = try c.decodeIfPresent(ProfileOrigin.self, forKey: .origin) ?? .custom
+        sourceID = try c.decodeIfPresent(String.self, forKey: .sourceID)
+        sourceName = try c.decodeIfPresent(String.self, forKey: .sourceName)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -439,6 +463,9 @@ public struct FixtureType: Codable, Equatable {
         try c.encode(modes, forKey: .modes)
         if !wheels.isEmpty { try c.encode(wheels, forKey: .wheels) }
         try c.encodeIfPresent(physical, forKey: .physical)
+        if origin != .custom { try c.encode(origin, forKey: .origin) }
+        try c.encodeIfPresent(sourceID, forKey: .sourceID)
+        try c.encodeIfPresent(sourceName, forKey: .sourceName)
     }
 }
 
@@ -1193,8 +1220,6 @@ public struct Show: Codable, Equatable {
     public var playbacks: [Playback]
     public var pages: [Page]
     public var midi: [MIDIBinding]
-    /// Original personalities for fixture types the user has edited or imported. The fixture type itself is the edited result.
-    public var profileBases: [ProfileBase]
 
     public init(
         name: String,
@@ -1206,8 +1231,7 @@ public struct Show: Codable, Equatable {
         cues: [Cue],
         playbacks: [Playback],
         pages: [Page] = [],
-        midi: [MIDIBinding] = [],
-        profileBases: [ProfileBase] = []
+        midi: [MIDIBinding] = []
     ) {
         self.name = name
         self.settings = settings
@@ -1219,11 +1243,10 @@ public struct Show: Codable, Equatable {
         self.playbacks = playbacks
         self.pages = pages
         self.midi = midi
-        self.profileBases = profileBases
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi, profileBases
+        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi
     }
 
     public init(from decoder: Decoder) throws {
@@ -1238,7 +1261,6 @@ public struct Show: Codable, Equatable {
         playbacks = try c.decodeIfPresent([Playback].self, forKey: .playbacks) ?? []
         pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
         midi = try c.decodeIfPresent([MIDIBinding].self, forKey: .midi) ?? []
-        profileBases = try c.decodeIfPresent([ProfileBase].self, forKey: .profileBases) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1253,7 +1275,6 @@ public struct Show: Codable, Equatable {
         try c.encode(playbacks, forKey: .playbacks)
         try c.encode(pages, forKey: .pages)
         try c.encode(midi, forKey: .midi)
-        if !profileBases.isEmpty { try c.encode(profileBases, forKey: .profileBases) }
     }
 
     public static func load(from url: URL) throws -> Show {

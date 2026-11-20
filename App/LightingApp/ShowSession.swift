@@ -25,7 +25,7 @@ final class ShowSession: ObservableObject {
     @Published var showUnlock = false
     @Published var fileLabel = "Unsaved"
     @Published var programmerOn = false
-    @Published var userProfiles: [LibraryProfile] = []
+    @Published var userProfiles: [FixtureType] = []
     @Published var midiSources = 0
     @Published var oscStatus = "OSC off"
 
@@ -88,7 +88,6 @@ final class ShowSession: ObservableObject {
 
     init(show: Show, services: Bool, persist: Bool, locked: Bool, fileURL: URL?, prime: Bool, exportDirectory: URL?, startLive: Bool = false) {
         var working = show
-        ProfileStore.refreshBuiltins(into: &working)
         let host: EngineHost
         do {
             host = try EngineHost(show: working)
@@ -254,13 +253,14 @@ final class ShowSession: ObservableObject {
             switch try ShowImport.importData(data, filename: filename, library: show.fixtureTypes) {
             case .fixture(let type, let report):
                 var copy = show
-                let merged = ProfileStore.adopt(incoming: type, into: &copy)
+                let stored = ProfileCopy.importType(type, into: &copy.fixtureTypes)
+                let added = copy.fixtureTypes.count != show.fixtureTypes.count
                 try host.install(copy)
                 show = copy
                 lastGood = copy
                 markDirty()
-                status = merged.updatedExisting ? "Updated \(merged.edited.name)" : "Imported \(merged.edited.name)"
-                alertText = Self.importNotice(report: report, conflicts: merged.conflicts)
+                status = added ? "Imported \(stored.name)" : "\(stored.name) is already in the show"
+                alertText = report.summary.isEmpty ? nil : report.summary
                 publishNow()
             case .show(let imported, let report):
                 try host.install(imported)
@@ -282,33 +282,59 @@ final class ShowSession: ObservableObject {
         }
     }
 
-    func noteProfile(base: FixtureType, edited: FixtureType, conflicts: [ProfileConflict]) {
-        var edited = edited
-        var base = base
-        if edited.id.isEmpty { edited.id = base.id.isEmpty ? FixtureMath.slug(edited.name) : base.id }
-        base.id = edited.id
-        let document = LibraryProfile(base: base, edited: edited, conflicts: conflicts)
-        if base != edited || !conflicts.isEmpty || userProfiles.contains(where: { $0.id == edited.id }) {
-            if let index = userProfiles.firstIndex(where: { $0.id == edited.id }) {
-                userProfiles[index] = document
-            } else {
-                userProfiles.append(document)
-            }
-            writeLibrary(document)
+    func saveProfile(_ type: FixtureType) {
+        guard !ProfileCopy.isReadOnly(type) else {
+            alertText = ProfileCopy.editPrompt
+            return
         }
-        guard show.fixtureTypes.contains(where: { $0.id == edited.id }) else { return }
+        if let index = userProfiles.firstIndex(where: { $0.id == type.id }) {
+            userProfiles[index] = type
+        } else {
+            userProfiles.append(type)
+        }
+        writeLibrary(type)
+        guard show.fixtureTypes.contains(where: { $0.id == type.id }) else { return }
         edit { show in
-            ProfileStore.write(base: base, edited: edited, conflicts: conflicts, into: &show)
+            try? ProfileCopy.update(type, in: &show.fixtureTypes)
         }
     }
 
-    func addProfileToShow(base: FixtureType, edited: FixtureType, conflicts: [ProfileConflict]) {
-        guard !locked else { return }
+    @discardableResult
+    func makeCustomCopy(of source: FixtureType) -> FixtureType {
         var copy = show
-        ProfileStore.write(base: base, edited: edited, conflicts: conflicts, into: &copy)
-        let count = copy.fixtures.filter { $0.typeID == edited.id }.count
+        let taken = Set(copy.fixtureTypes.map(\.id)).union(userProfiles.map(\.id))
+        let created = ProfileCopy.duplicate(source, name: "\(source.name) copy", taken: taken)
+        copy.fixtureTypes.append(created)
+        if let index = userProfiles.firstIndex(where: { $0.id == created.id }) {
+            userProfiles[index] = created
+        } else {
+            userProfiles.append(created)
+        }
+        writeLibrary(created)
         replace(copy)
-        status = count == 0 ? "Added \(edited.name)" : "Updated \(edited.name) on \(count) fixtures"
+        status = "Custom copy of \(source.name)"
+        return created
+    }
+
+    func repointFixtures(from sourceID: String, to copyID: String) {
+        guard !locked else { return }
+        var moved: [String] = []
+        edit { show in
+            moved = ProfileCopy.repoint(&show.fixtures, from: sourceID, to: copyID)
+        }
+        status = moved.isEmpty ? "No fixtures were using that profile" : "Re-pointed \(moved.count) fixtures"
+    }
+
+    func addProfileToShow(_ type: FixtureType) {
+        guard !locked else { return }
+        guard !show.fixtureTypes.contains(where: { $0.id == type.id }) else {
+            status = "\(type.name) is already in the show"
+            return
+        }
+        var copy = show
+        copy.fixtureTypes.append(type)
+        replace(copy)
+        status = "Added \(type.name)"
     }
 
     func exportProfile(_ type: FixtureType, gdtf: Bool) {
@@ -333,43 +359,24 @@ final class ShowSession: ObservableObject {
         return "file:\(destination.lastPathComponent)"
     }
 
-    private func writeLibrary(_ document: LibraryProfile) {
+    private func writeLibrary(_ type: FixtureType) {
         let url = ShowFile.supportDirectory().appendingPathComponent("Profiles", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(document) {
-            try? data.write(to: url.appendingPathComponent("\(document.edited.id).json"), options: .atomic)
+        if let data = try? GDTFExport.json(type) {
+            try? data.write(to: url.appendingPathComponent("\(type.id).json"), options: .atomic)
         }
     }
 
-    private static func loadProfiles() -> [LibraryProfile] {
+    private static func loadProfiles() -> [FixtureType] {
         let folder = ShowFile.supportDirectory().appendingPathComponent("Profiles", isDirectory: true)
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        var loaded: [LibraryProfile] = urls.compactMap { url in
+        return urls.compactMap { url in
             guard url.pathExtension == "json", let data = try? Data(contentsOf: url) else { return nil }
-            if let document = try? JSONDecoder().decode(LibraryProfile.self, from: data) { return document }
-            if let type = try? JSONDecoder().decode(FixtureType.self, from: data) {
-                return LibraryProfile(base: type, edited: type)
+            if let type = try? JSONDecoder().decode(FixtureType.self, from: data), !ProfileCopy.isReadOnly(type) {
+                return type
             }
             return nil
-        }
-        for template in FixtureTemplates.all {
-            guard let index = loaded.firstIndex(where: { $0.edited.id == template.id || $0.base.id == template.id }) else { continue }
-            let stored = loaded[index]
-            guard stored.base != template else { continue }
-            let merged = ProfileLayer.merge(base: stored.base, edited: stored.edited, incoming: template)
-            var edited = merged.edited
-            edited.id = template.id
-            loaded[index] = LibraryProfile(base: template, edited: edited, conflicts: merged.conflicts)
-        }
-        return loaded.sorted { $0.edited.name < $1.edited.name }
-    }
-
-    private static func importNotice(report: ImportReport, conflicts: [ProfileConflict]) -> String? {
-        let lines = report.summary.split(separator: "\n").map(String.init) + conflicts.map(\.summary)
-        let text = lines.filter { !$0.isEmpty }.joined(separator: "\n")
-        return text.isEmpty ? nil : text
+        }.sorted { $0.name < $1.name }
     }
 
     func importPersonalities(data: Data, table: Bool) {
@@ -377,13 +384,13 @@ final class ShowSession: ObservableObject {
         do {
             let type = try table ? FixtureImport.lightkeyTable(data) : FixtureImport.openFixtureLibrary(data)
             var copy = show
-            let merged = ProfileStore.adopt(incoming: type, into: &copy)
+            let stored = ProfileCopy.importType(type, into: &copy.fixtureTypes)
+            let added = copy.fixtureTypes.count != show.fixtureTypes.count
             try host.install(copy)
             show = copy
             lastGood = copy
             markDirty()
-            status = merged.updatedExisting ? "Updated \(merged.edited.name)" : "Imported \(merged.edited.name)"
-            alertText = merged.conflicts.isEmpty ? nil : merged.conflicts.map(\.summary).joined(separator: "\n")
+            status = added ? "Imported \(stored.name)" : "\(stored.name) is already in the show"
             publishNow()
         } catch {
             alertText = "\(error)"

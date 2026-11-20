@@ -5,15 +5,17 @@ import LightEngine
 
 struct ProfileStudio: View {
     @EnvironmentObject private var session: ShowSession
-    @State private var base = FixtureTemplates.named("par-rgb") ?? FixtureTemplates.all[0]
     @State private var draft = FixtureTemplates.named("par-rgb") ?? FixtureTemplates.all[0]
-    @State private var conflicts: [ProfileConflict] = []
     @State private var modeIndex = 0
     @State private var channelIndex = 0
     @State private var message = ""
+    @State private var offerRepoint = false
+    @State private var repointSourceID = ""
 
-    private var changes: [ProfileChange] {
-        ProfileLayer.changes(from: base, to: draft)
+    private var readOnly: Bool { ProfileCopy.isReadOnly(draft) }
+
+    private var patchedToSource: Int {
+        session.show.fixtures.filter { $0.typeID == repointSourceID }.count
     }
 
     var body: some View {
@@ -40,12 +42,10 @@ struct ProfileStudio: View {
                 }
                 Text("Your library").font(.caption.weight(.bold)).padding(.top, 8)
                 if session.userProfiles.isEmpty {
-                    Text("Edits stay on the original profile.").font(.caption2).foregroundStyle(ConsoleTheme.secondary)
+                    Text("Built-in and imported profiles are read-only.").font(.caption2).foregroundStyle(ConsoleTheme.secondary)
                 }
-                ForEach(session.userProfiles.filter { profile in
-                    !FixtureTemplates.all.contains(where: { $0.id == profile.id }) && !session.show.fixtureTypes.contains(where: { $0.id == profile.id })
-                }, id: \.id) { profile in
-                    Button(profile.edited.name) { loadDocument(profile) }
+                ForEach(session.userProfiles, id: \.id) { profile in
+                    Button(profile.name) { load(profile) }
                         .buttonStyle(ConsoleChipStyle(selected: draft.id == profile.id))
                 }
                 Text(GelLibrary.disclaimer).font(.caption2).foregroundStyle(ConsoleTheme.secondary).padding(.top, 8)
@@ -57,10 +57,24 @@ struct ProfileStudio: View {
     private var editor: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                if readOnly {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("This profile is read-only. The original stays as it was imported or shipped.")
+                            .font(.caption)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                        Button(ProfileCopy.editPrompt) { makeCopy() }
+                            .buttonStyle(ConsoleChipStyle(selected: true))
+                    }
+                }
+                if let source = draft.sourceName {
+                    Text("Copied from \(source)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(ConsoleTheme.secondary)
+                }
+                VStack(alignment: .leading, spacing: 10) {
                 TextField("Name", text: Binding(get: { draft.name }, set: { draft.name = $0; commit() }))
                 TextField("Manufacturer", text: Binding(get: { draft.manufacturer ?? "" }, set: { draft.manufacturer = $0; commit() }))
                 TextField("Model", text: Binding(get: { draft.model ?? "" }, set: { draft.model = $0; commit() }))
-                changesSection
                 if draft.modes.indices.contains(modeIndex) {
                     Picker("Mode", selection: $modeIndex) {
                         ForEach(draft.modes.indices, id: \.self) { index in
@@ -75,10 +89,15 @@ struct ProfileStudio: View {
                 }
                 HStack {
                     Button("New channel") { addChannel() }
-                    Button("Save to library") { commit(); message = "Saved \(draft.name) on the original profile" }
+                    Button("Save to library") { commit(); message = "Saved \(draft.name)" }
+                }
+                .buttonStyle(ConsoleChipStyle(selected: false))
+                }
+                .disabled(readOnly)
+                HStack {
                     Button("Add to show") {
-                        session.addProfileToShow(base: base, edited: draft, conflicts: conflicts)
-                        message = "\(draft.name) is the personality patched fixtures use"
+                        session.addProfileToShow(draft)
+                        message = "\(draft.name) is in the show"
                     }
                     Button("Export JSON") { session.exportProfile(draft, gdtf: false) }
                     Button("Export GDTF") { session.exportProfile(draft, gdtf: true) }
@@ -89,6 +108,16 @@ struct ProfileStudio: View {
                 }
             }
             .padding(12)
+            .confirmationDialog(
+                "Re-point patched fixtures to \(draft.name)?",
+                isPresented: $offerRepoint,
+                titleVisibility: .visible
+            ) {
+                Button("Re-point \(patchedToSource) fixtures") {
+                    session.repointFixtures(from: repointSourceID, to: draft.id)
+                }
+                Button("Keep them on the original", role: .cancel) {}
+            }
         }
     }
 
@@ -276,104 +305,41 @@ struct ProfileStudio: View {
     }
 
     private func loadShow(_ type: FixtureType) {
-        if let record = session.show.profileBases.first(where: { $0.typeID == type.id }) {
-            base = record.original
-            conflicts = record.conflicts
-        } else {
-            base = type
-            conflicts = []
-        }
-        draft = type
-        modeIndex = 0
-        channelIndex = 0
+        load(type)
     }
 
     private func loadTemplate(_ template: FixtureType) {
-        if let stored = session.userProfiles.first(where: { $0.id == template.id }) {
-            if stored.base != template {
-                let merged = ProfileLayer.merge(base: stored.base, edited: stored.edited, incoming: template)
-                var edited = merged.edited
-                edited.id = template.id
-                base = template
-                draft = edited
-                conflicts = merged.conflicts
-                commit()
-            } else {
-                loadDocument(stored)
-            }
-            return
-        }
         if let showType = session.show.fixtureTypes.first(where: { $0.id == template.id }) {
-            loadShow(showType)
+            load(showType)
             return
         }
-        base = template
-        draft = template
-        conflicts = []
-        modeIndex = 0
-        channelIndex = 0
+        load(template)
     }
 
-    private func loadDocument(_ profile: LibraryProfile) {
-        base = profile.base
-        draft = profile.edited
-        conflicts = profile.conflicts
+    private func load(_ type: FixtureType) {
+        draft = type
         modeIndex = 0
         channelIndex = 0
+        message = ProfileCopy.isReadOnly(type) ? ProfileCopy.editPrompt : ""
+    }
+
+    private func makeCopy() {
+        let sourceID = draft.id
+        let source = draft
+        let created = session.makeCustomCopy(of: source)
+        draft = created
+        message = "Custom copy of \(source.name). The original is unchanged."
+        guard session.show.fixtures.contains(where: { $0.typeID == sourceID }) else { return }
+        repointSourceID = sourceID
+        offerRepoint = true
     }
 
     private func commit() {
-        let live = Set(ProfileLayer.changes(from: base, to: draft).map(\.path))
-        conflicts = conflicts.filter { conflict in
-            live.contains { change in
-                change == conflict.path || change.hasPrefix(conflict.path + "/") || conflict.path.hasPrefix(change + "/")
-            }
+        guard !readOnly else {
+            message = ProfileCopy.editPrompt
+            return
         }
-        session.noteProfile(base: base, edited: draft, conflicts: conflicts)
-    }
-
-    private func reset(_ path: String) {
-        draft = ProfileLayer.resetting(draft, to: base, path: path)
-        conflicts.removeAll { $0.path == path || path.hasPrefix($0.path + "/") || $0.path.hasPrefix(path + "/") }
-        commit()
-    }
-
-    private var changesSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(changes.isEmpty ? "Matches the original" : "\(changes.count) fields differ from the original")
-                    .font(.caption.weight(.bold))
-                Spacer()
-                if !changes.isEmpty {
-                    Button("Reset all") {
-                        draft = ProfileLayer.resettingAll(draft, to: base)
-                        conflicts = []
-                        commit()
-                    }
-                    .buttonStyle(ConsoleChipStyle(selected: false))
-                }
-            }
-            ForEach(changes) { change in
-                HStack {
-                    Text(change.label)
-                        .font(.caption2)
-                    Text(change.kind.rawValue)
-                        .font(.caption2)
-                        .foregroundStyle(ConsoleTheme.secondary)
-                    Spacer()
-                    Button("Reset") { reset(change.path) }
-                        .buttonStyle(ConsoleChipStyle(selected: false))
-                }
-            }
-            if !conflicts.isEmpty {
-                Text("Library conflicts").font(.caption.weight(.bold)).padding(.top, 4)
-                ForEach(conflicts) { conflict in
-                    Text(conflict.summary)
-                        .font(.caption2)
-                        .foregroundStyle(ConsoleTheme.secondary)
-                }
-            }
-        }
+        session.saveProfile(draft)
     }
 
     private func addChannel() {

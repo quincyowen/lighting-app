@@ -192,7 +192,11 @@ public enum FixtureTemplates {
         strobe(),
         fog(id: "fog", name: "Generic fog"),
         fog(id: "haze", name: "Generic haze"),
-    ]
+    ].map { type in
+        var type = type
+        type.origin = .builtin
+        return type
+    }
 
     public static func named(_ id: String) -> FixtureType? {
         all.first { $0.id == id }
