@@ -14,10 +14,14 @@ public enum EffectSampler {
         fixtures: [Fixture],
         modes: [String: FixtureMode],
         groups: [Group] = [],
+        room: StageRoom = .default,
         time: Double
     ) -> [FixtureAttribute: Double] {
         let byID = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
         let chosen = selection(effect, fixtures: fixtures, groups: byID)
+        if effect.kind.usesVenue {
+            return spatialValues(effect, fixtures: chosen, modes: modes, room: room, time: time)
+        }
         let targets = targets(chosen, modes: modes, beamIDs: effect.beamIDs)
         guard !targets.isEmpty else { return [:] }
         let hz = max(0, effect.hertz)
@@ -69,9 +73,106 @@ public enum EffectSampler {
                 let angle = cycle * 2 * Double.pi
                 write(target, .pan, 0.5 + effect.size * 0.5 * sin(angle), into: &result)
                 write(target, .tilt, 0.5 + effect.size * 0.5 * sin(angle * 0.7 + 1), into: &result)
+            case .linearSweep, .radialRipple, .gradientMap, .imageMap:
+                break
             }
         }
         return result
+    }
+
+    private static func spatialValues(
+        _ effect: CueEffect,
+        fixtures: [Fixture],
+        modes: [String: FixtureMode],
+        room: StageRoom,
+        time: Double
+    ) -> [FixtureAttribute: Double] {
+        let located = spatialTargets(fixtures, modes: modes, beamIDs: effect.beamIDs, room: room)
+        guard !located.isEmpty else { return [:] }
+        let points = located.map(\.point)
+        let cycle = cycle(time: time, hz: max(0, effect.hertz), phase: effect.phase)
+        let coordinates: [Double]
+        switch effect.kind {
+        case .radialRipple:
+            let origin = SpatialMath.Point(
+                x: effect.originXMM ?? SpatialMath.centroid(points).x,
+                y: effect.originYMM ?? SpatialMath.centroid(points).y,
+                z: effect.originZMM ?? SpatialMath.centroid(points).z
+            )
+            coordinates = SpatialMath.radial(points, origin: origin)
+        default:
+            coordinates = SpatialMath.linear(points, angleDegrees: effect.angle)
+        }
+        let palette = effect.colors.map(parseHex)
+        var result: [FixtureAttribute: Double] = [:]
+        for (index, item) in located.enumerated() {
+            switch effect.kind {
+            case .linearSweep, .radialRipple:
+                let level = SpatialMath.band(
+                    coordinate: coordinates[index],
+                    cycle: cycle,
+                    width: effect.width,
+                    direction: effect.direction
+                ) * effect.size
+                write(item.target, .dimmer, level, into: &result)
+            case .gradientMap:
+                let rgb = SpatialMath.gradient(
+                    coordinate: coordinates[index],
+                    cycle: cycle,
+                    colors: palette,
+                    width: effect.width,
+                    direction: effect.direction
+                )
+                writeColor(item.target, scale(rgb, effect.size), into: &result)
+            case .imageMap:
+                let rgb = SpatialMath.imageSample(
+                    item.point,
+                    points: points,
+                    columns: max(1, effect.imageColumns),
+                    pixels: palette,
+                    cycle: cycle,
+                    width: effect.width,
+                    direction: effect.direction
+                )
+                writeColor(item.target, scale(rgb, effect.size), into: &result)
+            default:
+                break
+            }
+        }
+        return result
+    }
+
+    private static func scale(_ rgb: (Double, Double, Double), _ size: Double) -> (Double, Double, Double) {
+        (rgb.0 * size, rgb.1 * size, rgb.2 * size)
+    }
+
+    private struct Located {
+        var target: Target
+        var point: SpatialMath.Point
+    }
+
+    private static func spatialTargets(
+        _ fixtures: [Fixture],
+        modes: [String: FixtureMode],
+        beamIDs: [String],
+        room: StageRoom
+    ) -> [Located] {
+        var list: [Located] = []
+        for fixture in fixtures {
+            let cells = modes[fixture.id]?.beams?.cells ?? []
+            let chosen = beamIDs.isEmpty ? cells : cells.filter { beamIDs.contains($0.id) }
+            if chosen.isEmpty {
+                let pose = VenueMath.millimeters(fixture, room: room)
+                list.append(Located(target: Target(fixture: fixture, beam: nil), point: SpatialMath.Point(pose)))
+                continue
+            }
+            let symbol = modes[fixture.id]?.physical?.widthMM ?? 400
+            for pose in VenueMath.cellPoses(fixture, cells: chosen, room: room, symbolWidthMM: symbol) {
+                let cell = chosen.first { $0.id == pose.id }
+                list.append(Located(target: Target(fixture: fixture, beam: cell), point: SpatialMath.Point(pose.pose)))
+            }
+        }
+        return list
     }
 
     private struct Target {

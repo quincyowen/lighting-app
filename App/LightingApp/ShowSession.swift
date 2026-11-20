@@ -192,9 +192,84 @@ final class ShowSession: ObservableObject {
 
     func moveFixture(_ id: String, x: Double, y: Double) {
         guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
-        show.fixtures[index].stageX = min(1, max(0.02, x))
-        show.fixtures[index].stageY = min(1, max(0.02, y))
+        let room = PlotMath.room(show)
+        var fixture = show.fixtures[index]
+        var pose = VenueMath.millimeters(fixture, room: room)
+        pose.xMM = min(1, max(0.02, x)) * room.widthMM
+        pose.yMM = min(1, max(0.02, y)) * room.depthMM
+        VenueMath.write(pose, to: &fixture, room: room)
+        show.fixtures[index] = fixture
         markDirty()
+    }
+
+    func placeSelection(xMM: Double, yMM: Double) {
+        guard !locked else { return }
+        edit { show in
+            let ids = show.fixtures.map(\.id).filter { selectedFixtureIDs.contains($0) }
+            guard let anchorID = ids.first, let anchorIndex = show.fixtures.firstIndex(where: { $0.id == anchorID }) else { return }
+            let room = PlotMath.room(show)
+            let anchor = VenueMath.millimeters(show.fixtures[anchorIndex], room: room)
+            let dx = xMM - anchor.xMM
+            let dy = yMM - anchor.yMM
+            for id in ids {
+                guard let index = show.fixtures.firstIndex(where: { $0.id == id }) else { continue }
+                var fixture = show.fixtures[index]
+                var pose = VenueMath.millimeters(fixture, room: room)
+                pose.xMM += dx
+                pose.yMM += dy
+                VenueMath.write(pose, to: &fixture, room: room)
+                show.fixtures[index] = fixture
+            }
+        }
+    }
+
+    func placeFixturesWithoutAPosition() {
+        guard !locked else { return }
+        edit { show in
+            let room = PlotMath.room(show)
+            let columns = max(1, Int(room.widthMM / 1_000))
+            var slot = 0
+            for index in show.fixtures.indices where show.fixtures[index].xMM == nil && show.fixtures[index].stageX == nil {
+                var fixture = show.fixtures[index]
+                let column = slot % columns
+                let row = slot / columns
+                var pose = VenueMath.millimeters(fixture, room: room, index: index, count: show.fixtures.count)
+                pose.xMM = (Double(column) + 0.5) * 1_000
+                pose.yMM = (Double(row) + 0.5) * 1_000
+                pose.zMM = fixture.zMM ?? fixture.heightMM ?? room.heightMM * 0.75
+                VenueMath.write(pose, to: &fixture, room: room)
+                show.fixtures[index] = fixture
+                slot += 1
+            }
+        }
+    }
+
+    func storeBeamPositions() {
+        guard !locked else { return }
+        edit { show in
+            let room = PlotMath.room(show)
+            for index in show.fixtures.indices where selectedFixtureIDs.isEmpty || selectedFixtureIDs.contains(show.fixtures[index].id) {
+                guard let type = show.fixtureTypes.first(where: { $0.id == show.fixtures[index].typeID }),
+                      let mode = type.modes.first(where: { $0.id == show.fixtures[index].modeID }),
+                      let cells = mode.beams?.cells, cells.count > 1 else { continue }
+                VenueMath.storeCells(&show.fixtures[index], cells: cells, room: room, symbolWidthMM: type.physical?.widthMM ?? 400)
+            }
+        }
+    }
+
+    func setSelectionPose(zMM: Double? = nil, yaw: Double? = nil) {
+        guard !locked else { return }
+        edit { show in
+            let room = PlotMath.room(show)
+            for index in show.fixtures.indices where selectedFixtureIDs.contains(show.fixtures[index].id) {
+                var fixture = show.fixtures[index]
+                var pose = VenueMath.millimeters(fixture, room: room)
+                if let zMM { pose.zMM = zMM }
+                if let yaw { pose.yaw = yaw }
+                VenueMath.write(pose, to: &fixture, room: room)
+                show.fixtures[index] = fixture
+            }
+        }
     }
 
     func toggleFixture(_ id: String, exclusive: Bool) {

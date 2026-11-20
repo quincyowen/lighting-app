@@ -201,7 +201,22 @@ enum StageSceneBuilder {
             let type = show.fixtureTypes.first { $0.id == fixture?.typeID }
             let node = SCNNode(geometry: geometry(type, symbol: mark.symbol))
             node.position = SCNVector3(mark.topX / 1000, mark.frontZ / 1000, mark.topY / 1000)
+            node.eulerAngles.x = CGFloat(mark.pitch) * .pi / 180
             node.eulerAngles.y = CGFloat(mark.rotation) * .pi / 180
+            node.eulerAngles.z = CGFloat(mark.roll) * .pi / 180
+            if let fixture = show.fixtures.first(where: { $0.id == mark.id }) {
+                let mode = type?.modes.first { $0.id == fixture.modeID }
+                let cells = mode?.beams?.cells ?? []
+                if cells.count > 1 {
+                    for cell in VenueMath.cellPoses(fixture, cells: cells, room: room, symbolWidthMM: mark.symbol.widthMM) {
+                        let dot = SCNSphere(radius: 0.04)
+                        let child = SCNNode(geometry: dot)
+                        child.position = SCNVector3(cell.xMM / 1000, cell.zMM / 1000, cell.yMM / 1000)
+                        child.geometry?.firstMaterial?.diffuse.contents = NSColor.systemTeal
+                        scene.rootNode.addChildNode(child)
+                    }
+                }
+            }
             node.geometry?.firstMaterial?.diffuse.contents = NSColor.systemOrange
             scene.rootNode.addChildNode(node)
         }

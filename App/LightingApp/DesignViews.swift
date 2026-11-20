@@ -9,6 +9,7 @@ enum DesignSection: String, CaseIterable, Identifiable {
     case presets = "Presets"
     case profiles = "Profiles"
     case plot = "Plot"
+    case grid = "Grid"
     case output = "Output"
     var id: String { rawValue }
 }
@@ -30,6 +31,8 @@ struct DesignView: View {
                         ProfileStudio()
                     } else if section == .plot {
                         PlotStudio()
+                    } else if section == .grid {
+                        VenueGrid()
                     } else {
                         StageCanvas()
                     }
@@ -67,7 +70,7 @@ struct DesignView: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    ForEach([DesignSection.profiles, .plot, .output]) { item in
+                    ForEach([DesignSection.profiles, .plot, .grid, .output]) { item in
                         Button(item.rawValue) { section = item }
                             .buttonStyle(ConsoleChipStyle(selected: section == item))
                     }
@@ -87,6 +90,11 @@ struct DesignView: View {
                             .padding(.horizontal, 8)
                     case .plot:
                         Text("Top and front plot, the instrument schedule, and the 3D stage read the live patch.")
+                            .font(.callout)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                            .padding(.horizontal, 8)
+                    case .grid:
+                        Text("Click a square to drop the selection. Fixtures with no position can fill the grid in patch order.")
                             .font(.callout)
                             .foregroundStyle(ConsoleTheme.secondary)
                             .padding(.horizontal, 8)

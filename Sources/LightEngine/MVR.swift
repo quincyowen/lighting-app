@@ -143,13 +143,13 @@ public enum MVRArchive {
             typeForSpec[spec] = type
         }
         var fixtures: [Fixture] = []
-        var points: [(id: String, x: Double, y: Double, z: Double, rotation: Double)] = []
+        var points: [(id: String, pose: VenuePose)] = []
         for (node, layerID) in rawFixtures {
             let spec = (node.child(named: "GDTFSpec")?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let type = typeForSpec[spec] ?? types.first
             let modeName = (node.child(named: "GDTFMode")?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let mode = type?.modes.first { $0.name.compare(modeName, options: .caseInsensitive) == .orderedSame } ?? type?.modes.first
-            let transform = matrix(node.child(named: "Matrix")?.text ?? "")
+            let transform = VenueMath.pose(fromMatrix: node.child(named: "Matrix")?.text ?? "")
             let uuid = node.attribute("uuid") ?? UUID().uuidString
             let rawAddress = Int(node.child(named: "Addresses")?.child(named: "Address")?.text ?? "") ?? 1
             let id = slug(node.attribute("name") ?? "fixture")
@@ -160,13 +160,15 @@ public enum MVRArchive {
                 modeID: mode?.id ?? "default",
                 universe: 1,
                 address: 1,
-                rotation: transform?.rotation,
-                heightMM: transform?.z,
+                rotation: transform?.yaw,
+                heightMM: transform?.zMM,
                 mvrUUID: uuid,
                 layerID: layerID,
-                mvrAddress: rawAddress
+                mvrAddress: rawAddress,
+                pitch: transform?.pitch,
+                roll: transform?.roll
             ))
-            if let transform { points.append((uuid, transform.x, transform.y, transform.z, transform.rotation)) }
+            if let transform { points.append((uuid, transform)) }
         }
         place(&fixtures, points: points)
         var next = 1
@@ -207,11 +209,9 @@ public enum MVRArchive {
                 let mode = type?.modes.first { $0.id == fixture.modeID }
                 let address = exportedAddress(fixture)
                 let room = show.scene?.room ?? .default
-                let x = (fixture.stageX ?? 0.5) * room.widthMM
-                let y = (fixture.stageY ?? 0.5) * room.depthMM
-                let z = fixture.heightMM ?? 0
+                let pose = VenueMath.millimeters(fixture, room: room)
                 body += "        <Fixture name=\"\(escape(fixture.name))\" uuid=\"\(escape(fixture.mvrUUID ?? fixture.id))\">\n"
-                body += "          <Matrix>{1,0,0}{0,1,0}{0,0,1}{\(x),\(y),\(z)}</Matrix>\n"
+                body += "          <Matrix>\(VenueMath.matrixText(pose))</Matrix>\n"
                 body += "          <GDTFSpec>\(escape(gdtfFileName(type)))</GDTFSpec>\n"
                 body += "          <GDTFMode>\(escape(mode?.name ?? ""))</GDTFMode>\n"
                 body += "          <Addresses><Address break=\"0\">\(address)</Address></Addresses>\n"
@@ -266,22 +266,8 @@ public enum MVRArchive {
     }
 
     static func matrix(_ text: String) -> (rotation: Double, x: Double, y: Double, z: Double)? {
-        var groups: [[Double]] = []
-        var current = ""
-        var inside = false
-        for character in text {
-            if character == "{" { inside = true; current = "" }
-            else if character == "}" {
-                inside = false
-                let numbers = current.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-                groups.append(numbers)
-            } else if inside {
-                current.append(character)
-            }
-        }
-        guard groups.count >= 4, groups[0].count >= 1, groups[1].count >= 1, groups[3].count >= 3 else { return nil }
-        let yaw = atan2(groups[1][0], groups[0][0]) * 180 / .pi
-        return (yaw, groups[3][0], groups[3][1], groups[3][2])
+        guard let pose = VenueMath.pose(fromMatrix: text) else { return nil }
+        return (pose.yaw, pose.xMM, pose.yMM, pose.zMM)
     }
 
     private static func collect(
@@ -325,9 +311,9 @@ public enum MVRArchive {
         return files.first { $0.key.lowercased() == wanted || $0.key.lowercased().hasSuffix("/" + wanted) }?.value
     }
 
-    private static func place(_ fixtures: inout [Fixture], points: [(id: String, x: Double, y: Double, z: Double, rotation: Double)]) {
-        let xs = points.map(\.x)
-        let ys = points.map(\.y)
+    private static func place(_ fixtures: inout [Fixture], points: [(id: String, pose: VenuePose)]) {
+        let xs = points.map(\.pose.xMM)
+        let ys = points.map(\.pose.yMM)
         let minX = xs.min() ?? 0
         let maxX = xs.max() ?? 1
         let minY = ys.min() ?? 0
@@ -336,10 +322,15 @@ public enum MVRArchive {
         let spanY = max(maxY - minY, 1)
         for index in fixtures.indices {
             guard let point = points.first(where: { $0.id == fixtures[index].mvrUUID }) else { continue }
-            fixtures[index].stageX = 0.08 + 0.84 * (point.x - minX) / spanX
-            fixtures[index].stageY = 0.08 + 0.84 * (point.y - minY) / spanY
-            fixtures[index].rotation = point.rotation
-            fixtures[index].heightMM = point.z
+            fixtures[index].xMM = point.pose.xMM
+            fixtures[index].yMM = point.pose.yMM
+            fixtures[index].zMM = point.pose.zMM
+            fixtures[index].stageX = 0.08 + 0.84 * (point.pose.xMM - minX) / spanX
+            fixtures[index].stageY = 0.08 + 0.84 * (point.pose.yMM - minY) / spanY
+            fixtures[index].rotation = point.pose.yaw
+            fixtures[index].pitch = point.pose.pitch
+            fixtures[index].roll = point.pose.roll
+            fixtures[index].heightMM = point.pose.zMM
             fixtures[index].id = "\(fixtures[index].id)-\(index + 1)"
         }
     }

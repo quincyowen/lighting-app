@@ -19,6 +19,8 @@ public struct PlotMark: Equatable, Identifiable {
     public var frontX: Double
     public var frontZ: Double
     public var rotation: Double
+    public var pitch: Double
+    public var roll: Double
     public var symbol: PlotSymbol
 
     public var label: String {
@@ -53,8 +55,7 @@ public enum PlotMath {
             let type = show.fixtureTypes.first { $0.id == fixture.typeID }
             let mode = type?.modes.first { $0.id == fixture.modeID }
             let symbol = symbolSize(type)
-            let across = fixture.stageX ?? (Double(index) + 1) / Double(show.fixtures.count + 1)
-            let depth = fixture.stageY ?? 0.25
+            let pose = VenueMath.millimeters(fixture, room: space, index: index, count: show.fixtures.count)
             return PlotMark(
                 id: fixture.id,
                 name: fixture.name,
@@ -63,11 +64,13 @@ public enum PlotMath {
                 address: fixture.address,
                 mode: mode?.name ?? fixture.modeID,
                 channels: mode?.channels.count ?? 0,
-                topX: across * space.widthMM,
-                topY: depth * space.depthMM,
-                frontX: across * space.widthMM,
-                frontZ: fixture.heightMM ?? space.heightMM * 0.75,
-                rotation: fixture.rotation ?? 0,
+                topX: pose.xMM,
+                topY: pose.yMM,
+                frontX: pose.xMM,
+                frontZ: pose.zMM,
+                rotation: pose.yaw,
+                pitch: pose.pitch,
+                roll: pose.roll,
                 symbol: symbol
             )
         }

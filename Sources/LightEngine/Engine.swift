@@ -456,15 +456,32 @@ public final class Engine {
                 modes[fixture.id] = mode
             }
         }
-        for playback in show.playbacks {
+        let room = show.scene?.room ?? .default
+        let ordered = show.playbacks.sorted { $0.priority < $1.priority }
+        for playback in ordered {
             guard let runtime = runtimes[playback.id], runtime.active, !runtime.releasing else { continue }
             for effect in runtime.storedEffects {
-                let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, groups: show.groups, time: time)
+                let sampled = EffectSampler.values(
+                    effect,
+                    fixtures: show.fixtures,
+                    modes: modes,
+                    groups: show.groups,
+                    room: room,
+                    time: time
+                )
                 for (key, value) in sampled where parked[key] == nil {
+                    if let owner = lastOwners[key], priority(of: owner) > playback.priority { continue }
                     levels[key] = value
+                    lastOwners[key] = playback.id
                 }
             }
         }
+    }
+
+    private func priority(of owner: String) -> Int {
+        if owner == Self.programmerOwnerID { return programmerPriority }
+        if owner == Self.parkOwnerID { return Int.max }
+        return show.playbacks.first { $0.id == owner }?.priority ?? 0
     }
 
     private func applyEffects(_ levels: inout [FixtureAttribute: Double]) {

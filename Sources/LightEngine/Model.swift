@@ -527,6 +527,16 @@ public struct Fixture: Codable, Equatable {
     public var mvrAddress: Int?
     /// What this unit is for on the plot, such as "front wash".
     public var purpose: String?
+    /// Venue position in millimetres. When set, this is the position the plot, stage, and MVR share.
+    public var xMM: Double?
+    public var yMM: Double?
+    public var zMM: Double?
+    /// Degrees, tilting the fixture around stage left-right.
+    public var pitch: Double?
+    /// Degrees, rolling the fixture around upstage-downstage.
+    public var roll: Double?
+    /// Per-beam venue positions. Empty means each cell is derived from the fixture pose.
+    public var beams: [BeamPose]
 
     public init(
         id: String,
@@ -543,7 +553,13 @@ public struct Fixture: Codable, Equatable {
         mvrUUID: String? = nil,
         layerID: String? = nil,
         mvrAddress: Int? = nil,
-        purpose: String? = nil
+        purpose: String? = nil,
+        xMM: Double? = nil,
+        yMM: Double? = nil,
+        zMM: Double? = nil,
+        pitch: Double? = nil,
+        roll: Double? = nil,
+        beams: [BeamPose] = []
     ) {
         self.id = id
         self.name = name ?? id
@@ -560,11 +576,18 @@ public struct Fixture: Codable, Equatable {
         self.layerID = layerID
         self.mvrAddress = mvrAddress
         self.purpose = purpose
+        self.xMM = xMM
+        self.yMM = yMM
+        self.zMM = zMM
+        self.pitch = pitch
+        self.roll = roll
+        self.beams = beams
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, universe, address, neverMoveInBlack, stageX, stageY
         case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
+        case xMM, yMM, zMM, pitch, roll, beams
         case typeID = "type"
         case modeID = "mode"
     }
@@ -586,6 +609,12 @@ public struct Fixture: Codable, Equatable {
         layerID = try c.decodeIfPresent(String.self, forKey: .layerID)
         mvrAddress = try c.decodeIfPresent(Int.self, forKey: .mvrAddress)
         purpose = try c.decodeIfPresent(String.self, forKey: .purpose)
+        xMM = try c.decodeIfPresent(Double.self, forKey: .xMM)
+        yMM = try c.decodeIfPresent(Double.self, forKey: .yMM)
+        zMM = try c.decodeIfPresent(Double.self, forKey: .zMM)
+        pitch = try c.decodeIfPresent(Double.self, forKey: .pitch)
+        roll = try c.decodeIfPresent(Double.self, forKey: .roll)
+        beams = try c.decodeIfPresent([BeamPose].self, forKey: .beams) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -605,6 +634,12 @@ public struct Fixture: Codable, Equatable {
         try c.encodeIfPresent(layerID, forKey: .layerID)
         try c.encodeIfPresent(mvrAddress, forKey: .mvrAddress)
         try c.encodeIfPresent(purpose, forKey: .purpose)
+        try c.encodeIfPresent(xMM, forKey: .xMM)
+        try c.encodeIfPresent(yMM, forKey: .yMM)
+        try c.encodeIfPresent(zMM, forKey: .zMM)
+        try c.encodeIfPresent(pitch, forKey: .pitch)
+        try c.encodeIfPresent(roll, forKey: .roll)
+        if !beams.isEmpty { try c.encode(beams, forKey: .beams) }
     }
 }
 
@@ -889,6 +924,21 @@ public enum CueEffectKind: String, Codable, Equatable, CaseIterable {
     case colorRainbow, colorChase, colorAlternate, colorFade
     case dimmerSine, dimmerPulse, dimmerRandom, dimmerChase, dimmerStrobe
     case moveCircle, moveFigure8, movePanSweep, moveTiltSweep, moveBallyhoo
+    /// Dimmer band moving along an angle through venue space.
+    case linearSweep
+    /// Dimmer ripple expanding from a point in venue space.
+    case radialRipple
+    /// Color gradient projected along an angle.
+    case gradientMap
+    /// Picture projected onto the plan of the selection.
+    case imageMap
+
+    public var usesVenue: Bool {
+        switch self {
+        case .linearSweep, .radialRipple, .gradientMap, .imageMap: return true
+        default: return false
+        }
+    }
 }
 
 /// An effect stored on a cue or preset. It references fixture attributes, the same way a cue value does.
@@ -919,6 +969,16 @@ public struct CueEffect: Codable, Equatable, Identifiable {
     public var blocks: Int
     /// Fixtures that share one phase step.
     public var grouping: Int
+    /// Degrees. 0 sweeps stage left to right. 90 sweeps upstage to downstage.
+    public var angle: Double
+    /// For a sweep, the bright fraction of the selection. For a map, how much of the axis one copy covers.
+    public var width: Double
+    /// Ripple origin in millimetres. Nil uses the center of the selection.
+    public var originXMM: Double?
+    public var originYMM: Double?
+    public var originZMM: Double?
+    /// Columns in `colors` when the effect is an image map. Rows follow from the color count.
+    public var imageColumns: Int
 
     public init(
         id: String,
@@ -935,7 +995,13 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         direction: Int = 1,
         wings: Int = 1,
         blocks: Int = 1,
-        grouping: Int = 1
+        grouping: Int = 1,
+        angle: Double = 0,
+        width: Double = 0.25,
+        originXMM: Double? = nil,
+        originYMM: Double? = nil,
+        originZMM: Double? = nil,
+        imageColumns: Int = 0
     ) {
         self.id = id
         self.kind = kind
@@ -952,11 +1018,18 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         self.wings = wings
         self.blocks = blocks
         self.grouping = grouping
+        self.angle = angle
+        self.width = width
+        self.originXMM = originXMM
+        self.originYMM = originYMM
+        self.originZMM = originZMM
+        self.imageColumns = imageColumns
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, speedHz, bpm, size, phase, fan, fixtureIDs, beamIDs, colors
         case groupIDs, direction, wings, blocks, grouping
+        case angle, width, originXMM, originYMM, originZMM, imageColumns
     }
 
     public init(from decoder: Decoder) throws {
@@ -976,6 +1049,12 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         wings = try c.decodeIfPresent(Int.self, forKey: .wings) ?? 1
         blocks = try c.decodeIfPresent(Int.self, forKey: .blocks) ?? 1
         grouping = try c.decodeIfPresent(Int.self, forKey: .grouping) ?? 1
+        angle = try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0.25
+        originXMM = try c.decodeIfPresent(Double.self, forKey: .originXMM)
+        originYMM = try c.decodeIfPresent(Double.self, forKey: .originYMM)
+        originZMM = try c.decodeIfPresent(Double.self, forKey: .originZMM)
+        imageColumns = try c.decodeIfPresent(Int.self, forKey: .imageColumns) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -995,6 +1074,12 @@ public struct CueEffect: Codable, Equatable, Identifiable {
         if wings != 1 { try c.encode(wings, forKey: .wings) }
         if blocks != 1 { try c.encode(blocks, forKey: .blocks) }
         if grouping != 1 { try c.encode(grouping, forKey: .grouping) }
+        if angle != 0 { try c.encode(angle, forKey: .angle) }
+        if width != 0.25 { try c.encode(width, forKey: .width) }
+        try c.encodeIfPresent(originXMM, forKey: .originXMM)
+        try c.encodeIfPresent(originYMM, forKey: .originYMM)
+        try c.encodeIfPresent(originZMM, forKey: .originZMM)
+        if imageColumns != 0 { try c.encode(imageColumns, forKey: .imageColumns) }
     }
 
     public var hertz: Double {

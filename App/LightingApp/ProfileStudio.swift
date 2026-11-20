@@ -506,6 +506,19 @@ struct CueEffectEditor: View {
                         Text("Direction")
                         TextField("Direction", value: int(effect.id, \.direction), format: .number).frame(width: 40)
                     }
+                    if effect.kind.usesVenue {
+                        HStack {
+                            Text("Angle")
+                            TextField("Angle", value: double(effect.id, \.angle), format: .number).frame(width: 48)
+                            Text("Width")
+                            TextField("Width", value: double(effect.id, \.width), format: .number).frame(width: 48)
+                            Text("Columns")
+                            TextField("Columns", value: int(effect.id, \.imageColumns), format: .number).frame(width: 40)
+                        }
+                        Text("Angle 0 runs left to right. 90 runs front to back. Width is the band, or how much of the room one copy of a map covers.")
+                            .font(.caption2)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                    }
                     TextField("Groups", text: groups(effect.id))
                         .textFieldStyle(.roundedBorder)
                     TextField("Beams", text: beams(effect.id))
