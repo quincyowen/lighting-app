@@ -54,7 +54,7 @@ public enum ShowImport {
         ImporterHook(kind: .avolitesD4, implemented: false, summary: "Avolites D4 is reserved"),
         ImporterHook(kind: .freestyler, implemented: false, summary: "Freestyler .fxt is reserved"),
         ImporterHook(kind: .hog, implemented: false, summary: "Hog user XML is reserved"),
-        ImporterHook(kind: .mvr, implemented: false, summary: "MVR is reserved"),
+        ImporterHook(kind: .mvr, implemented: true, summary: "MVR 1.6 GeneralSceneDescription.xml inside a .mvr zip"),
     ]
 
     public static func kind(filename: String, data: Data) -> ImportKind? {
@@ -85,7 +85,7 @@ public enum ShowImport {
         library: [FixtureType] = []
     ) throws -> ImportOutcome {
         guard let kind = kind(filename: filename, data: data) else {
-            throw LightError("Could not tell what \(filename) is. Use a GDTF, OFL JSON, QLC+ .qxf, Lightkey table, or .lightkeyproj file.")
+            throw LightError("Could not tell what \(filename) is. Use a GDTF, MVR, OFL JSON, QLC+ .qxf, Lightkey table, or .lightkeyproj file.")
         }
         if let hook = hooks.first(where: { $0.kind == kind }), !hook.implemented {
             throw LightError("\(hook.summary). No vendor library is bundled, and encrypted libraries are not decrypted.")
@@ -105,7 +105,11 @@ public enum ShowImport {
         case .lightkeyProject:
             let (show, report) = try LightkeyProjectImport.read(data, library: library)
             return .show(show, report)
-        case .grandma2, .grandma3, .avolitesD4, .freestyler, .hog, .mvr:
+        case .mvr:
+            return .show(try MVRArchive.read(data), ImportReport(notes: [
+                "MVR 1.6 scene. Embedded GDTF personalities were read. Meshes stay in the GDTF package.",
+            ]))
+        case .grandma2, .grandma3, .avolitesD4, .freestyler, .hog:
             throw LightError("\(kind.rawValue) import is not implemented.")
         }
     }

@@ -24,6 +24,9 @@ struct StageCanvas: View {
                 .padding(12)
                 .allowsHitTesting(false)
 
+                ForEach(session.show.scene?.references ?? []) { reference in
+                    referenceMark(reference, in: geo.size)
+                }
                 ForEach(Array(session.show.fixtures.enumerated()), id: \.element.id) { index, fixture in
                     fixtureGlyph(fixture, index: index, in: geo.size)
                 }
@@ -65,6 +68,16 @@ struct StageCanvas: View {
         }
     }
 
+    private func referenceMark(_ reference: StageReference, in size: CGSize) -> some View {
+        let x = min(1, max(0, reference.x / 10_000))
+        let y = min(1, max(0, reference.y / 10_000))
+        return RoundedRectangle(cornerRadius: 2)
+            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+            .frame(width: reference.kind == "truss" ? 28 : 14, height: 8)
+            .position(x: x * size.width, y: y * size.height)
+            .allowsHitTesting(false)
+    }
+
     private func fixtureGlyph(_ fixture: Fixture, index: Int, in size: CGSize) -> some View {
         let spot = FixtureMath.position(of: fixture, index: index)
         let look = session.looks[fixture.id] ?? FixtureLook(red: 0, green: 0, blue: 0, dimmer: 0, outline: nil)
@@ -77,6 +90,7 @@ struct StageCanvas: View {
                 }
             }
             .frame(width: cells.count > 1 ? 72 : 36, height: cells.count > 1 ? 28 : 36)
+            .rotationEffect(.degrees(fixture.rotation ?? 0))
             Text(fixture.name)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ConsoleTheme.text)

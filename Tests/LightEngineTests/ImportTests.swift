@@ -155,7 +155,8 @@ final class ImportTests: XCTestCase {
         XCTAssertThrowsError(try ShowImport.importData(Data("not a show".utf8), filename: "show.grandma2.xml")) { error in
             XCTAssertTrue("\(error)".contains("grandMA2"))
         }
-        XCTAssertTrue(ShowImport.hooks.contains { $0.kind == .mvr && !$0.implemented })
+        XCTAssertTrue(ShowImport.hooks.contains { $0.kind == .mvr && $0.implemented })
+        XCTAssertTrue(ShowImport.hooks.contains { $0.kind == .hog && !$0.implemented })
         XCTAssertTrue(ShowImport.hooks.contains { $0.kind == .gdtf && $0.implemented })
     }
 

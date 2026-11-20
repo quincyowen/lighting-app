@@ -203,10 +203,13 @@ public struct CapabilityRange: Codable, Equatable {
 public struct WheelSlot: Codable, Equatable {
     public var name: String
     public var color: String?
+    /// Gobo or thumbnail file inside the GDTF zip, such as `wheels/gobo1.png`.
+    public var mediaFile: String?
 
-    public init(name: String, color: String? = nil) {
+    public init(name: String, color: String? = nil, mediaFile: String? = nil) {
         self.name = name
         self.color = color
+        self.mediaFile = mediaFile
     }
 }
 
@@ -411,6 +414,8 @@ public struct FixtureType: Codable, Equatable {
     public var sourceID: String?
     /// Name of that source, kept so the link still reads if the source is a template rather than a show type.
     public var sourceName: String?
+    /// Original GDTF zip contents. Export writes this back, so geometry, wheels, and channel sets survive a round trip.
+    public var gdtfPackage: GDTFPackage?
 
     public init(
         id: String,
@@ -422,7 +427,8 @@ public struct FixtureType: Codable, Equatable {
         physical: PhysicalData? = nil,
         origin: ProfileOrigin = .custom,
         sourceID: String? = nil,
-        sourceName: String? = nil
+        sourceName: String? = nil,
+        gdtfPackage: GDTFPackage? = nil
     ) {
         self.id = id
         self.name = name
@@ -434,10 +440,11 @@ public struct FixtureType: Codable, Equatable {
         self.origin = origin
         self.sourceID = sourceID
         self.sourceName = sourceName
+        self.gdtfPackage = gdtfPackage
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, model, manufacturer, modes, wheels, physical, origin, sourceID, sourceName
+        case id, name, model, manufacturer, modes, wheels, physical, origin, sourceID, sourceName, gdtfPackage
     }
 
     public init(from decoder: Decoder) throws {
@@ -452,6 +459,7 @@ public struct FixtureType: Codable, Equatable {
         origin = try c.decodeIfPresent(ProfileOrigin.self, forKey: .origin) ?? .custom
         sourceID = try c.decodeIfPresent(String.self, forKey: .sourceID)
         sourceName = try c.decodeIfPresent(String.self, forKey: .sourceName)
+        gdtfPackage = try c.decodeIfPresent(GDTFPackage.self, forKey: .gdtfPackage)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -466,6 +474,32 @@ public struct FixtureType: Codable, Equatable {
         if origin != .custom { try c.encode(origin, forKey: .origin) }
         try c.encodeIfPresent(sourceID, forKey: .sourceID)
         try c.encodeIfPresent(sourceName, forKey: .sourceName)
+        try c.encodeIfPresent(gdtfPackage, forKey: .gdtfPackage)
+    }
+}
+
+/// description.xml plus the resource files from a GDTF zip (DIN SPEC 15800 / GDTF 1.2).
+public struct GDTFPackage: Codable, Equatable {
+    public var descriptionXML: String
+    public var files: [GDTFFile]
+
+    public init(descriptionXML: String, files: [GDTFFile]) {
+        self.descriptionXML = descriptionXML
+        self.files = files
+    }
+
+    public func file(_ name: String) -> Data? {
+        files.first { $0.name == name }?.data
+    }
+}
+
+public struct GDTFFile: Codable, Equatable {
+    public var name: String
+    public var data: Data
+
+    public init(name: String, data: Data) {
+        self.name = name
+        self.data = data
     }
 }
 
@@ -483,6 +517,14 @@ public struct Fixture: Codable, Equatable {
     public var stageX: Double?
     /// Vertical stage position, 0...1 from upstage to downstage.
     public var stageY: Double?
+    /// Yaw in degrees from an MVR matrix.
+    public var rotation: Double?
+    /// Height in millimetres from an MVR matrix.
+    public var heightMM: Double?
+    public var mvrUUID: String?
+    public var layerID: String?
+    /// Address as written in the MVR file. The console address may differ when the file would overlap.
+    public var mvrAddress: Int?
 
     public init(
         id: String,
@@ -493,7 +535,12 @@ public struct Fixture: Codable, Equatable {
         address: Int,
         neverMoveInBlack: Bool = false,
         stageX: Double? = nil,
-        stageY: Double? = nil
+        stageY: Double? = nil,
+        rotation: Double? = nil,
+        heightMM: Double? = nil,
+        mvrUUID: String? = nil,
+        layerID: String? = nil,
+        mvrAddress: Int? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -504,10 +551,16 @@ public struct Fixture: Codable, Equatable {
         self.neverMoveInBlack = neverMoveInBlack
         self.stageX = stageX
         self.stageY = stageY
+        self.rotation = rotation
+        self.heightMM = heightMM
+        self.mvrUUID = mvrUUID
+        self.layerID = layerID
+        self.mvrAddress = mvrAddress
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, universe, address, neverMoveInBlack, stageX, stageY
+        case rotation, heightMM, mvrUUID, layerID, mvrAddress
         case typeID = "type"
         case modeID = "mode"
     }
@@ -523,6 +576,11 @@ public struct Fixture: Codable, Equatable {
         neverMoveInBlack = try c.decodeIfPresent(Bool.self, forKey: .neverMoveInBlack) ?? false
         stageX = try c.decodeIfPresent(Double.self, forKey: .stageX)
         stageY = try c.decodeIfPresent(Double.self, forKey: .stageY)
+        rotation = try c.decodeIfPresent(Double.self, forKey: .rotation)
+        heightMM = try c.decodeIfPresent(Double.self, forKey: .heightMM)
+        mvrUUID = try c.decodeIfPresent(String.self, forKey: .mvrUUID)
+        layerID = try c.decodeIfPresent(String.self, forKey: .layerID)
+        mvrAddress = try c.decodeIfPresent(Int.self, forKey: .mvrAddress)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -536,6 +594,11 @@ public struct Fixture: Codable, Equatable {
         try c.encode(neverMoveInBlack, forKey: .neverMoveInBlack)
         try c.encodeIfPresent(stageX, forKey: .stageX)
         try c.encodeIfPresent(stageY, forKey: .stageY)
+        try c.encodeIfPresent(rotation, forKey: .rotation)
+        try c.encodeIfPresent(heightMM, forKey: .heightMM)
+        try c.encodeIfPresent(mvrUUID, forKey: .mvrUUID)
+        try c.encodeIfPresent(layerID, forKey: .layerID)
+        try c.encodeIfPresent(mvrAddress, forKey: .mvrAddress)
     }
 }
 
@@ -1220,6 +1283,8 @@ public struct Show: Codable, Equatable {
     public var playbacks: [Playback]
     public var pages: [Page]
     public var midi: [MIDIBinding]
+    /// Layers, classes, focus points, and reference geometry from an MVR scene.
+    public var scene: StageScene?
 
     public init(
         name: String,
@@ -1231,7 +1296,8 @@ public struct Show: Codable, Equatable {
         cues: [Cue],
         playbacks: [Playback],
         pages: [Page] = [],
-        midi: [MIDIBinding] = []
+        midi: [MIDIBinding] = [],
+        scene: StageScene? = nil
     ) {
         self.name = name
         self.settings = settings
@@ -1243,10 +1309,11 @@ public struct Show: Codable, Equatable {
         self.playbacks = playbacks
         self.pages = pages
         self.midi = midi
+        self.scene = scene
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi
+        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi, scene
     }
 
     public init(from decoder: Decoder) throws {
@@ -1261,6 +1328,7 @@ public struct Show: Codable, Equatable {
         playbacks = try c.decodeIfPresent([Playback].self, forKey: .playbacks) ?? []
         pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
         midi = try c.decodeIfPresent([MIDIBinding].self, forKey: .midi) ?? []
+        scene = try c.decodeIfPresent(StageScene.self, forKey: .scene)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1275,6 +1343,7 @@ public struct Show: Codable, Equatable {
         try c.encode(playbacks, forKey: .playbacks)
         try c.encode(pages, forKey: .pages)
         try c.encode(midi, forKey: .midi)
+        try c.encodeIfPresent(scene, forKey: .scene)
     }
 
     public static func load(from url: URL) throws -> Show {

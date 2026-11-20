@@ -60,7 +60,33 @@ public enum GDTFExport {
     }
 
     public static func zip(_ type: FixtureType) -> Data {
-        ZipArchive.stored(name: "description.xml", data: Data(descriptionXML(type).utf8))
+        if let package = type.gdtfPackage {
+            let xml = applyingEdits(package.descriptionXML, type: type)
+            var files = package.files.filter { $0.name != "description.xml" }
+            files.insert(GDTFFile(name: "description.xml", data: Data(xml.utf8)), at: 0)
+            return ZipArchive.archive(files.map { ($0.name, $0.data) })
+        }
+        return ZipArchive.stored(name: "description.xml", data: Data(descriptionXML(type).utf8))
+    }
+
+    /// Keeps the original description and only rewrites the fixture name and manufacturer the editor owns.
+    static func applyingEdits(_ xml: String, type: FixtureType) -> String {
+        guard let tag = xml.range(of: "<FixtureType") else { return xml }
+        let end = xml[tag.upperBound...].firstIndex(of: ">") ?? xml.endIndex
+        var opening = String(xml[tag.lowerBound..<end])
+        opening = replacingAttribute("Name", with: type.name, in: opening)
+        if let manufacturer = type.manufacturer {
+            opening = replacingAttribute("Manufacturer", with: manufacturer, in: opening)
+        }
+        return xml[..<tag.lowerBound] + opening + xml[end...]
+    }
+
+    private static func replacingAttribute(_ name: String, with value: String, in tag: String) -> String {
+        let escaped = xml(value)
+        guard let start = tag.range(of: " \(name)=\"") else { return tag }
+        let valueStart = start.upperBound
+        guard let finish = tag[valueStart...].firstIndex(of: "\"") else { return tag }
+        return tag[..<valueStart] + escaped + tag[finish...]
     }
 
     public static func json(_ type: FixtureType) throws -> Data {

@@ -21,7 +21,11 @@ enum GDTFImport {
 
         let wheels = fixture.child(named: "Wheels")?.children(named: "Wheel").map { wheel -> FixtureWheel in
             let slots = wheel.children(named: "Slot").map { slot in
-                WheelSlot(name: slot.attribute("Name") ?? "Slot", color: slot.attribute("Color"))
+                WheelSlot(
+                    name: slot.attribute("Name") ?? "Slot",
+                    color: slot.attribute("Color"),
+                    mediaFile: slot.attribute("MediaFileName") ?? slot.child(named: "MediaFileName")?.text
+                )
             }
             return FixtureWheel(name: wheel.attribute("Name") ?? "Wheel", slots: slots)
         } ?? []
@@ -49,6 +53,7 @@ enum GDTFImport {
             ))
         }
         guard !parsed.isEmpty else { throw LightError("GDTF fixture \(modelName) produced no channels") }
+        let package = package(from: data, xml: xmlData)
         let type = FixtureType(
             id: id ?? slug(modelName),
             name: modelName,
@@ -56,9 +61,21 @@ enum GDTFImport {
             modes: parsed,
             model: modelName,
             wheels: wheels,
-            physical: physical
+            physical: physical,
+            origin: .imported,
+            gdtfPackage: package
         )
         return (type, notes)
+    }
+
+    private static func package(from data: Data, xml: Data) -> GDTFPackage {
+        let xmlText = String(decoding: xml, as: UTF8.self)
+        let files = (try? ZipArchive.extract(data)) ?? [:]
+        let stored = files.map { GDTFFile(name: $0.key, data: $0.value) }.sorted { $0.name < $1.name }
+        if stored.isEmpty {
+            return GDTFPackage(descriptionXML: xmlText, files: [GDTFFile(name: "description.xml", data: xml)])
+        }
+        return GDTFPackage(descriptionXML: xmlText, files: stored)
     }
 
     private static func physicalData(_ fixture: XMLNode) -> PhysicalData? {
