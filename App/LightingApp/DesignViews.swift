@@ -7,6 +7,7 @@ enum DesignSection: String, CaseIterable, Identifiable {
     case patch = "Patch"
     case groups = "Groups"
     case presets = "Presets"
+    case profiles = "Profiles"
     case output = "Output"
     var id: String { rawValue }
 }
@@ -24,6 +25,8 @@ struct DesignView: View {
                 Group {
                     if section == .output {
                         OutputPane()
+                    } else if section == .profiles {
+                        ProfileStudio()
                     } else {
                         StageCanvas()
                     }
@@ -53,10 +56,18 @@ struct DesignView: View {
 
     private var library: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                ForEach(DesignSection.allCases) { item in
-                    Button(item.rawValue) { section = item }
-                        .buttonStyle(ConsoleChipStyle(selected: section == item))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach([DesignSection.patch, .groups, .presets]) { item in
+                        Button(item.rawValue) { section = item }
+                            .buttonStyle(ConsoleChipStyle(selected: section == item))
+                    }
+                }
+                HStack(spacing: 6) {
+                    ForEach([DesignSection.profiles, .output]) { item in
+                        Button(item.rawValue) { section = item }
+                            .buttonStyle(ConsoleChipStyle(selected: section == item))
+                    }
                 }
             }
             .padding(10)
@@ -66,6 +77,11 @@ struct DesignView: View {
                     case .patch: PatchList()
                     case .groups: GroupList()
                     case .presets: PresetList()
+                    case .profiles:
+                        Text("Fixture types, beam layout, gobos, and gels are in the center.")
+                            .font(.callout)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                            .padding(.horizontal, 8)
                     case .output:
                         Text("Art-Net, sACN, and the Storm10 port map are in the center. Loopback is the default and does not transmit.")
                             .font(.callout)
@@ -305,6 +321,12 @@ struct PresetList: View {
                 .buttonStyle(ConsoleChipStyle(selected: false))
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.03)))
+                CueEffectEditor(effects: preset.effects) { body in
+                    session.edit { show in
+                        guard let index = show.presets.firstIndex(where: { $0.id == preset.id }) else { return }
+                        body(&show.presets[index].effects)
+                    }
+                }
             }
         }
     }
@@ -633,6 +655,11 @@ struct CueEditor: View {
                                             .font(.caption2)
                                             .foregroundStyle(ConsoleTheme.secondary)
                                     }
+                                    if cue?.effects.isEmpty == false {
+                                        Image(systemName: "waveform")
+                                            .font(.caption2)
+                                            .foregroundStyle(ConsoleTheme.secondary)
+                                    }
                                 }
                                 .padding(6)
                                 .background(RoundedRectangle(cornerRadius: 6).fill(session.selectedCueID == cueID ? ConsoleTheme.raised : Color.clear))
@@ -737,6 +764,9 @@ struct CueEditor: View {
             .buttonStyle(ConsoleChipStyle(selected: false))
             LinkEditor(links: cue.links) { links in
                 session.updateCue(cue.id) { $0.links = links }
+            }
+            CueEffectEditor(effects: cue.effects) { body in
+                session.updateCue(cue.id) { body(&$0.effects) }
             }
         }
     }

@@ -26,7 +26,7 @@ public enum AttributeKind: String, Codable, Equatable {
     case other
 }
 
-public enum Resolution: String, Codable, Equatable {
+public enum Resolution: String, Codable, Equatable, Hashable {
     case bit8 = "8"
     case bit16 = "16"
 
@@ -50,6 +50,10 @@ public struct ChannelDef: Codable, Equatable {
     public var wheel: String?
     public var physicalFrom: Double?
     public var physicalTo: Double?
+    /// Programmer highlight level, 0...1. Nil means full.
+    public var highlight: Double?
+    /// Output is one minus the cue value.
+    public var invert: Bool
 
     public init(
         attribute: String,
@@ -62,7 +66,9 @@ public struct ChannelDef: Codable, Equatable {
         capabilities: [CapabilityRange] = [],
         wheel: String? = nil,
         physicalFrom: Double? = nil,
-        physicalTo: Double? = nil
+        physicalTo: Double? = nil,
+        highlight: Double? = nil,
+        invert: Bool = false
     ) {
         self.attribute = attribute
         self.kind = kind
@@ -75,11 +81,13 @@ public struct ChannelDef: Codable, Equatable {
         self.wheel = wheel
         self.physicalFrom = physicalFrom
         self.physicalTo = physicalTo
+        self.highlight = highlight
+        self.invert = invert
     }
 
     private enum CodingKeys: String, CodingKey {
         case attribute, kind, resolution, fadeable, defaultValue, gap
-        case sourceName, capabilities, wheel, physicalFrom, physicalTo
+        case sourceName, capabilities, wheel, physicalFrom, physicalTo, highlight, invert
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,6 +103,8 @@ public struct ChannelDef: Codable, Equatable {
         wheel = try c.decodeIfPresent(String.self, forKey: .wheel)
         physicalFrom = try c.decodeIfPresent(Double.self, forKey: .physicalFrom)
         physicalTo = try c.decodeIfPresent(Double.self, forKey: .physicalTo)
+        highlight = try c.decodeIfPresent(Double.self, forKey: .highlight)
+        invert = try c.decodeIfPresent(Bool.self, forKey: .invert) ?? false
         if attribute.isEmpty && !gap {
             throw DecodingError.dataCorruptedError(
                 forKey: .attribute,
@@ -117,6 +127,8 @@ public struct ChannelDef: Codable, Equatable {
         try c.encodeIfPresent(wheel, forKey: .wheel)
         try c.encodeIfPresent(physicalFrom, forKey: .physicalFrom)
         try c.encodeIfPresent(physicalTo, forKey: .physicalTo)
+        try c.encodeIfPresent(highlight, forKey: .highlight)
+        if invert { try c.encode(true, forKey: .invert) }
     }
 }
 
@@ -128,6 +140,12 @@ public struct CapabilityRange: Codable, Equatable {
     public var physicalFrom: Double?
     public var physicalTo: Double?
     public var wheelSlot: String?
+    /// gobo, goboShake, wheelSpin, strobe, color, open, or another label.
+    public var kind: String
+    /// Approximate sRGB color for a color-wheel slot, RRGGBB.
+    public var colorHex: String?
+    /// Built-in gobo id, or a user image id.
+    public var goboID: String?
 
     public init(
         name: String,
@@ -135,7 +153,10 @@ public struct CapabilityRange: Codable, Equatable {
         dmxTo: Int,
         physicalFrom: Double? = nil,
         physicalTo: Double? = nil,
-        wheelSlot: String? = nil
+        wheelSlot: String? = nil,
+        kind: String = "range",
+        colorHex: String? = nil,
+        goboID: String? = nil
     ) {
         self.name = name
         self.dmxFrom = dmxFrom
@@ -143,6 +164,39 @@ public struct CapabilityRange: Codable, Equatable {
         self.physicalFrom = physicalFrom
         self.physicalTo = physicalTo
         self.wheelSlot = wheelSlot
+        self.kind = kind
+        self.colorHex = colorHex
+        self.goboID = goboID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, dmxFrom, dmxTo, physicalFrom, physicalTo, wheelSlot, kind, colorHex, goboID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Range"
+        dmxFrom = try c.decodeIfPresent(Int.self, forKey: .dmxFrom) ?? 0
+        dmxTo = try c.decodeIfPresent(Int.self, forKey: .dmxTo) ?? dmxFrom
+        physicalFrom = try c.decodeIfPresent(Double.self, forKey: .physicalFrom)
+        physicalTo = try c.decodeIfPresent(Double.self, forKey: .physicalTo)
+        wheelSlot = try c.decodeIfPresent(String.self, forKey: .wheelSlot)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "range"
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
+        goboID = try c.decodeIfPresent(String.self, forKey: .goboID)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(dmxFrom, forKey: .dmxFrom)
+        try c.encode(dmxTo, forKey: .dmxTo)
+        try c.encodeIfPresent(physicalFrom, forKey: .physicalFrom)
+        try c.encodeIfPresent(physicalTo, forKey: .physicalTo)
+        try c.encodeIfPresent(wheelSlot, forKey: .wheelSlot)
+        if kind != "range" { try c.encode(kind, forKey: .kind) }
+        try c.encodeIfPresent(colorHex, forKey: .colorHex)
+        try c.encodeIfPresent(goboID, forKey: .goboID)
     }
 }
 
@@ -204,21 +258,114 @@ public struct PhysicalData: Codable, Equatable {
     }
 }
 
+public struct BeamCell: Codable, Equatable, Identifiable {
+    public var id: String
+    public var column: Int
+    public var row: Int
+    /// 0...1 across the fixture, from stage left.
+    public var x: Double
+    /// 0...1, from upstage.
+    public var y: Double
+    public var rotation: Double
+    /// circle, square, or rect.
+    public var shape: String
+    public var dimmer: String?
+    public var red: String?
+    public var green: String?
+    public var blue: String?
+    public var pan: String?
+    public var tilt: String?
+
+    public init(
+        id: String,
+        column: Int,
+        row: Int,
+        x: Double,
+        y: Double,
+        rotation: Double = 0,
+        shape: String = "circle",
+        dimmer: String? = nil,
+        red: String? = nil,
+        green: String? = nil,
+        blue: String? = nil,
+        pan: String? = nil,
+        tilt: String? = nil
+    ) {
+        self.id = id
+        self.column = column
+        self.row = row
+        self.x = x
+        self.y = y
+        self.rotation = rotation
+        self.shape = shape
+        self.dimmer = dimmer
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.pan = pan
+        self.tilt = tilt
+    }
+}
+
+public struct BeamLayout: Codable, Equatable {
+    public var columns: Int
+    public var rows: Int
+    public var cells: [BeamCell]
+
+    public init(columns: Int, rows: Int, cells: [BeamCell]) {
+        self.columns = columns
+        self.rows = rows
+        self.cells = cells
+    }
+
+    /// Even grid. More than one cell gets its own dimmer and RGB attribute names.
+    public static func grid(columns: Int, rows: Int, shape: String = "circle") -> BeamLayout {
+        let columns = max(1, columns)
+        let rows = max(1, rows)
+        let many = columns * rows > 1
+        var cells: [BeamCell] = []
+        var number = 1
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let x = columns == 1 ? 0.5 : Double(column) / Double(columns - 1)
+                let y = rows == 1 ? 0.5 : Double(row) / Double(rows - 1)
+                cells.append(BeamCell(
+                    id: "beam-\(number)",
+                    column: column,
+                    row: row,
+                    x: x,
+                    y: y,
+                    shape: shape,
+                    dimmer: many ? "dimmer-\(number)" : nil,
+                    red: many ? "red-\(number)" : nil,
+                    green: many ? "green-\(number)" : nil,
+                    blue: many ? "blue-\(number)" : nil
+                ))
+                number += 1
+            }
+        }
+        return BeamLayout(columns: columns, rows: rows, cells: cells)
+    }
+}
+
 public struct FixtureMode: Codable, Equatable {
     public var id: String
     public var name: String
     public var channels: [ChannelDef]
     public var physical: PhysicalData?
+    /// Beams or cells. Nil means one beam using the fixture-level attributes.
+    public var beams: BeamLayout?
 
-    public init(id: String, name: String? = nil, channels: [ChannelDef], physical: PhysicalData? = nil) {
+    public init(id: String, name: String? = nil, channels: [ChannelDef], physical: PhysicalData? = nil, beams: BeamLayout? = nil) {
         self.id = id
         self.name = name ?? id
         self.channels = channels
         self.physical = physical
+        self.beams = beams
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, channels, physical
+        case id, name, channels, physical, beams
     }
 
     public init(from decoder: Decoder) throws {
@@ -227,6 +374,7 @@ public struct FixtureMode: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
         channels = try c.decodeIfPresent([ChannelDef].self, forKey: .channels) ?? []
         physical = try c.decodeIfPresent(PhysicalData.self, forKey: .physical)
+        beams = try c.decodeIfPresent(BeamLayout.self, forKey: .beams)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -235,6 +383,7 @@ public struct FixtureMode: Codable, Equatable {
         try c.encode(name, forKey: .name)
         try c.encode(channels, forKey: .channels)
         try c.encodeIfPresent(physical, forKey: .physical)
+        try c.encodeIfPresent(beams, forKey: .beams)
     }
 }
 
@@ -473,21 +622,24 @@ public struct Preset: Codable, Equatable {
     public var name: String
     public var groupValues: [String: [String: CueCell]]
     public var fixtureValues: [String: [String: CueCell]]
+    public var effects: [CueEffect]
 
     public init(
         id: String,
         name: String? = nil,
         groupValues: [String: [String: CueCell]] = [:],
-        fixtureValues: [String: [String: CueCell]] = [:]
+        fixtureValues: [String: [String: CueCell]] = [:],
+        effects: [CueEffect] = []
     ) {
         self.id = id
         self.name = name ?? id
         self.groupValues = groupValues
         self.fixtureValues = fixtureValues
+        self.effects = effects
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, groupValues, fixtureValues
+        case id, name, groupValues, fixtureValues, effects
     }
 
     public init(from decoder: Decoder) throws {
@@ -496,6 +648,7 @@ public struct Preset: Codable, Equatable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
         groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
         fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
+        effects = try c.decodeIfPresent([CueEffect].self, forKey: .effects) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -504,6 +657,7 @@ public struct Preset: Codable, Equatable {
         try c.encode(name, forKey: .name)
         try c.encode(groupValues, forKey: .groupValues)
         try c.encode(fixtureValues, forKey: .fixtureValues)
+        if !effects.isEmpty { try c.encode(effects, forKey: .effects) }
     }
 }
 
@@ -587,6 +741,60 @@ public struct LinkedAction: Codable, Equatable, Identifiable {
     }
 }
 
+public enum CueEffectKind: String, Codable, Equatable, CaseIterable {
+    case colorRainbow, colorChase, colorAlternate, colorFade
+    case dimmerSine, dimmerPulse, dimmerRandom, dimmerChase, dimmerStrobe
+    case moveCircle, moveFigure8, movePanSweep, moveTiltSweep, moveBallyhoo
+}
+
+/// An effect stored on a cue or preset. It references fixture attributes, the same way a cue value does.
+public struct CueEffect: Codable, Equatable, Identifiable {
+    public var id: String
+    public var kind: CueEffectKind
+    public var speedHz: Double
+    /// When greater than zero, speed is BPM / 60.
+    public var bpm: Double
+    public var size: Double
+    /// 0...1 cycle offset.
+    public var phase: Double
+    /// Extra phase added for each selected fixture, in cycles.
+    public var fan: Double
+    /// Empty means every patched fixture.
+    public var fixtureIDs: [String]
+    /// Empty means every beam. Otherwise only these beam ids.
+    public var beamIDs: [String]
+    /// Hex RRGGBB colors for color effects.
+    public var colors: [String]
+
+    public init(
+        id: String,
+        kind: CueEffectKind,
+        speedHz: Double = 0.5,
+        bpm: Double = 0,
+        size: Double = 1,
+        phase: Double = 0,
+        fan: Double = 0,
+        fixtureIDs: [String] = [],
+        beamIDs: [String] = [],
+        colors: [String] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.speedHz = speedHz
+        self.bpm = bpm
+        self.size = size
+        self.phase = phase
+        self.fan = fan
+        self.fixtureIDs = fixtureIDs
+        self.beamIDs = beamIDs
+        self.colors = colors
+    }
+
+    public var hertz: Double {
+        bpm > 0 ? bpm / 60 : speedHz
+    }
+}
+
 public struct Cue: Codable, Equatable {
     public var id: String
     public var name: String
@@ -609,6 +817,7 @@ public struct Cue: Codable, Equatable {
     public var fixtureValues: [String: [String: CueCell]]
     /// Macro steps for this cue. They do not run when some other cue on the list is current.
     public var links: [LinkedAction]
+    public var effects: [CueEffect]
 
     public init(
         id: String,
@@ -625,7 +834,8 @@ public struct Cue: Codable, Equatable {
         presets: [String] = [],
         groupValues: [String: [String: CueCell]] = [:],
         fixtureValues: [String: [String: CueCell]] = [:],
-        links: [LinkedAction] = []
+        links: [LinkedAction] = [],
+        effects: [CueEffect] = []
     ) {
         self.id = id
         self.name = name ?? id
@@ -642,11 +852,12 @@ public struct Cue: Codable, Equatable {
         self.groupValues = groupValues
         self.fixtureValues = fixtureValues
         self.links = links
+        self.effects = effects
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, fadeIn, fadeOut, delay, snapDelay, fullRig, fullRigGroup
-        case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues, links
+        case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues, links, effects
     }
 
     public init(from decoder: Decoder) throws {
@@ -666,6 +877,7 @@ public struct Cue: Codable, Equatable {
         groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
         fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
         links = try c.decodeIfPresent([LinkedAction].self, forKey: .links) ?? []
+        effects = try c.decodeIfPresent([CueEffect].self, forKey: .effects) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -685,6 +897,7 @@ public struct Cue: Codable, Equatable {
         try c.encode(groupValues, forKey: .groupValues)
         try c.encode(fixtureValues, forKey: .fixtureValues)
         try c.encode(links, forKey: .links)
+        if !effects.isEmpty { try c.encode(effects, forKey: .effects) }
     }
 }
 
@@ -980,6 +1193,8 @@ public struct Show: Codable, Equatable {
     public var playbacks: [Playback]
     public var pages: [Page]
     public var midi: [MIDIBinding]
+    /// Original personalities for fixture types the user has edited or imported. The fixture type itself is the edited result.
+    public var profileBases: [ProfileBase]
 
     public init(
         name: String,
@@ -991,7 +1206,8 @@ public struct Show: Codable, Equatable {
         cues: [Cue],
         playbacks: [Playback],
         pages: [Page] = [],
-        midi: [MIDIBinding] = []
+        midi: [MIDIBinding] = [],
+        profileBases: [ProfileBase] = []
     ) {
         self.name = name
         self.settings = settings
@@ -1003,10 +1219,11 @@ public struct Show: Codable, Equatable {
         self.playbacks = playbacks
         self.pages = pages
         self.midi = midi
+        self.profileBases = profileBases
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi
+        case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi, profileBases
     }
 
     public init(from decoder: Decoder) throws {
@@ -1021,6 +1238,7 @@ public struct Show: Codable, Equatable {
         playbacks = try c.decodeIfPresent([Playback].self, forKey: .playbacks) ?? []
         pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
         midi = try c.decodeIfPresent([MIDIBinding].self, forKey: .midi) ?? []
+        profileBases = try c.decodeIfPresent([ProfileBase].self, forKey: .profileBases) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1035,6 +1253,7 @@ public struct Show: Codable, Equatable {
         try c.encode(playbacks, forKey: .playbacks)
         try c.encode(pages, forKey: .pages)
         try c.encode(midi, forKey: .midi)
+        if !profileBases.isEmpty { try c.encode(profileBases, forKey: .profileBases) }
     }
 
     public static func load(from url: URL) throws -> Show {

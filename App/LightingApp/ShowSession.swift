@@ -25,6 +25,7 @@ final class ShowSession: ObservableObject {
     @Published var showUnlock = false
     @Published var fileLabel = "Unsaved"
     @Published var programmerOn = false
+    @Published var userProfiles: [LibraryProfile] = []
     @Published var midiSources = 0
     @Published var oscStatus = "OSC off"
 
@@ -87,6 +88,7 @@ final class ShowSession: ObservableObject {
 
     init(show: Show, services: Bool, persist: Bool, locked: Bool, fileURL: URL?, prime: Bool, exportDirectory: URL?, startLive: Bool = false) {
         var working = show
+        ProfileStore.refreshBuiltins(into: &working)
         let host: EngineHost
         do {
             host = try EngineHost(show: working)
@@ -107,6 +109,7 @@ final class ShowSession: ObservableObject {
         self.mode = startLive ? .live : .design
         self.status = Self.outputSummary(working)
         selectDefaults()
+        userProfiles = Self.loadProfiles()
         host.onFrame = { [weak self] frame in
             self?.apply(frame)
         }
@@ -251,15 +254,13 @@ final class ShowSession: ObservableObject {
             switch try ShowImport.importData(data, filename: filename, library: show.fixtureTypes) {
             case .fixture(let type, let report):
                 var copy = show
-                var imported = type
-                imported.id = FixtureMath.uniqueID(type.id, taken: Set(copy.fixtureTypes.map(\.id)))
-                copy.fixtureTypes.append(imported)
+                let merged = ProfileStore.adopt(incoming: type, into: &copy)
                 try host.install(copy)
                 show = copy
                 lastGood = copy
                 markDirty()
-                status = "Imported \(imported.name)"
-                alertText = report.summary.isEmpty ? nil : report.summary
+                status = merged.updatedExisting ? "Updated \(merged.edited.name)" : "Imported \(merged.edited.name)"
+                alertText = Self.importNotice(report: report, conflicts: merged.conflicts)
                 publishNow()
             case .show(let imported, let report):
                 try host.install(imported)
@@ -281,18 +282,108 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func noteProfile(base: FixtureType, edited: FixtureType, conflicts: [ProfileConflict]) {
+        var edited = edited
+        var base = base
+        if edited.id.isEmpty { edited.id = base.id.isEmpty ? FixtureMath.slug(edited.name) : base.id }
+        base.id = edited.id
+        let document = LibraryProfile(base: base, edited: edited, conflicts: conflicts)
+        if base != edited || !conflicts.isEmpty || userProfiles.contains(where: { $0.id == edited.id }) {
+            if let index = userProfiles.firstIndex(where: { $0.id == edited.id }) {
+                userProfiles[index] = document
+            } else {
+                userProfiles.append(document)
+            }
+            writeLibrary(document)
+        }
+        guard show.fixtureTypes.contains(where: { $0.id == edited.id }) else { return }
+        edit { show in
+            ProfileStore.write(base: base, edited: edited, conflicts: conflicts, into: &show)
+        }
+    }
+
+    func addProfileToShow(base: FixtureType, edited: FixtureType, conflicts: [ProfileConflict]) {
+        guard !locked else { return }
+        var copy = show
+        ProfileStore.write(base: base, edited: edited, conflicts: conflicts, into: &copy)
+        let count = copy.fixtures.filter { $0.typeID == edited.id }.count
+        replace(copy)
+        status = count == 0 ? "Added \(edited.name)" : "Updated \(edited.name) on \(count) fixtures"
+    }
+
+    func exportProfile(_ type: FixtureType, gdtf: Bool) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = gdtf ? "\(type.id).gdtf" : "\(type.id).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = gdtf ? GDTFExport.zip(type) : (try GDTFExport.json(type))
+            try data.write(to: url, options: .atomic)
+            status = "Exported \(url.lastPathComponent)"
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    func storeGoboImage(_ url: URL) -> String {
+        let folder = ShowFile.supportDirectory().appendingPathComponent("Gobos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: destination)
+        try? FileManager.default.copyItem(at: url, to: destination)
+        return "file:\(destination.lastPathComponent)"
+    }
+
+    private func writeLibrary(_ document: LibraryProfile) {
+        let url = ShowFile.supportDirectory().appendingPathComponent("Profiles", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(document) {
+            try? data.write(to: url.appendingPathComponent("\(document.edited.id).json"), options: .atomic)
+        }
+    }
+
+    private static func loadProfiles() -> [LibraryProfile] {
+        let folder = ShowFile.supportDirectory().appendingPathComponent("Profiles", isDirectory: true)
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        var loaded: [LibraryProfile] = urls.compactMap { url in
+            guard url.pathExtension == "json", let data = try? Data(contentsOf: url) else { return nil }
+            if let document = try? JSONDecoder().decode(LibraryProfile.self, from: data) { return document }
+            if let type = try? JSONDecoder().decode(FixtureType.self, from: data) {
+                return LibraryProfile(base: type, edited: type)
+            }
+            return nil
+        }
+        for template in FixtureTemplates.all {
+            guard let index = loaded.firstIndex(where: { $0.edited.id == template.id || $0.base.id == template.id }) else { continue }
+            let stored = loaded[index]
+            guard stored.base != template else { continue }
+            let merged = ProfileLayer.merge(base: stored.base, edited: stored.edited, incoming: template)
+            var edited = merged.edited
+            edited.id = template.id
+            loaded[index] = LibraryProfile(base: template, edited: edited, conflicts: merged.conflicts)
+        }
+        return loaded.sorted { $0.edited.name < $1.edited.name }
+    }
+
+    private static func importNotice(report: ImportReport, conflicts: [ProfileConflict]) -> String? {
+        let lines = report.summary.split(separator: "\n").map(String.init) + conflicts.map(\.summary)
+        let text = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        return text.isEmpty ? nil : text
+    }
+
     func importPersonalities(data: Data, table: Bool) {
         guard !locked else { return }
         do {
-            var type = try table ? FixtureImport.lightkeyTable(data) : FixtureImport.openFixtureLibrary(data)
+            let type = try table ? FixtureImport.lightkeyTable(data) : FixtureImport.openFixtureLibrary(data)
             var copy = show
-            type.id = FixtureMath.uniqueID(type.id, taken: Set(copy.fixtureTypes.map(\.id)))
-            copy.fixtureTypes.append(type)
+            let merged = ProfileStore.adopt(incoming: type, into: &copy)
             try host.install(copy)
             show = copy
             lastGood = copy
             markDirty()
-            status = "Imported \(type.name)"
+            status = merged.updatedExisting ? "Updated \(merged.edited.name)" : "Imported \(merged.edited.name)"
+            alertText = merged.conflicts.isEmpty ? nil : merged.conflicts.map(\.summary).joined(separator: "\n")
             publishNow()
         } catch {
             alertText = "\(error)"

@@ -69,18 +69,14 @@ struct StageCanvas: View {
         let spot = FixtureMath.position(of: fixture, index: index)
         let look = session.looks[fixture.id] ?? FixtureLook(red: 0, green: 0, blue: 0, dimmer: 0, outline: nil)
         let selected = session.selectedFixtureIDs.contains(fixture.id)
+        let cells = beamCells(fixture)
         return VStack(spacing: 4) {
-            Circle()
-                .fill(look.display)
-                .overlay(Circle().stroke(Color.black.opacity(0.45), lineWidth: 4))
-                .overlay(Circle().stroke(session.outlineColor(look.outline), lineWidth: selected ? 4 : 3))
-                .overlay {
-                    if selected {
-                        Circle().stroke(Color.white, lineWidth: 1).padding(2)
-                    }
+            ZStack {
+                ForEach(cells) { cell in
+                    beamMark(fixture: fixture, cell: cell, look: look, selected: selected, count: cells.count)
                 }
-                .frame(width: 36, height: 36)
-                .shadow(color: look.display.opacity(0.8), radius: look.dimmer > 0.05 ? 12 : 0)
+            }
+            .frame(width: cells.count > 1 ? 72 : 36, height: cells.count > 1 ? 28 : 36)
             Text(fixture.name)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(ConsoleTheme.text)
@@ -93,6 +89,34 @@ struct StageCanvas: View {
             guard interactive else { return }
             session.toggleFixture(fixture.id, exclusive: true)
         }
+    }
+
+    private func beamCells(_ fixture: Fixture) -> [BeamCell] {
+        guard let type = session.show.fixtureTypes.first(where: { $0.id == fixture.typeID }),
+              let mode = type.modes.first(where: { $0.id == fixture.modeID }),
+              let beams = mode.beams, beams.cells.count > 1 else {
+            return [BeamCell(id: "fixture", column: 0, row: 0, x: 0.5, y: 0.5)]
+        }
+        return beams.cells
+    }
+
+    private func beamMark(fixture: Fixture, cell: BeamCell, look: FixtureLook, selected: Bool, count: Int) -> some View {
+        let color = beamColor(fixture: fixture, cell: cell, fallback: look)
+        return Circle()
+            .fill(color)
+            .overlay(Circle().stroke(session.outlineColor(look.outline), lineWidth: selected ? 2 : 1.5))
+            .frame(width: count > 1 ? 10 : 36, height: count > 1 ? 10 : 36)
+            .rotationEffect(.degrees(cell.rotation))
+            .offset(x: count > 1 ? (cell.x - 0.5) * 64 : 0, y: count > 1 ? (cell.y - 0.5) * 18 : 0)
+    }
+
+    private func beamColor(fixture: Fixture, cell: BeamCell, fallback: FixtureLook) -> Color {
+        guard cell.dimmer != nil || cell.red != nil else { return fallback.display }
+        let dimmer = session.level(fixture: fixture.id, attribute: cell.dimmer ?? "dimmer") ?? fallback.dimmer
+        let red = session.level(fixture: fixture.id, attribute: cell.red ?? "red") ?? fallback.red
+        let green = session.level(fixture: fixture.id, attribute: cell.green ?? "green") ?? fallback.green
+        let blue = session.level(fixture: fixture.id, attribute: cell.blue ?? "blue") ?? fallback.blue
+        return Color(red: red * dimmer, green: green * dimmer, blue: blue * dimmer)
     }
 
     private func drag(_ fixture: Fixture, index: Int, size: CGSize, enabled: Bool) -> some Gesture {

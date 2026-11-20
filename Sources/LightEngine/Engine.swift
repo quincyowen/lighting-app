@@ -377,6 +377,7 @@ public final class Engine {
         }
         var levels = merged.values
         applyEffects(&levels)
+        applyCueEffects(&levels)
         for (key, value) in parked {
             levels[key] = value
         }
@@ -404,11 +405,41 @@ public final class Engine {
         }
         for slot in index.slots.values {
             guard var buffer = buffers[slot.universe] else { continue }
-            let value = levels[slot.key] ?? slot.defaultValue
+            var value = levels[slot.key] ?? slot.defaultValue
+            if slot.invert { value = 1 - value }
             DMXEncode.write(value: value, resolution: slot.resolution, into: &buffer, address: slot.address)
             buffers[slot.universe] = buffer
         }
         return buffers
+    }
+
+    private func effects(for cue: Cue) -> [CueEffect] {
+        var list: [CueEffect] = []
+        for presetID in cue.presets {
+            if let preset = index.presets[presetID] {
+                list.append(contentsOf: preset.effects)
+            }
+        }
+        list.append(contentsOf: cue.effects)
+        return list
+    }
+
+    private func applyCueEffects(_ levels: inout [FixtureAttribute: Double]) {
+        var modes: [String: FixtureMode] = [:]
+        for fixture in show.fixtures {
+            if let type = index.types[fixture.typeID], let mode = type.modes.first(where: { $0.id == fixture.modeID }) {
+                modes[fixture.id] = mode
+            }
+        }
+        for playback in show.playbacks {
+            guard let runtime = runtimes[playback.id], runtime.active, !runtime.releasing else { continue }
+            for effect in runtime.storedEffects {
+                let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, time: time)
+                for (key, value) in sampled where parked[key] == nil {
+                    levels[key] = value
+                }
+            }
+        }
     }
 
     private func applyEffects(_ levels: inout [FixtureAttribute: Double]) {
@@ -593,6 +624,7 @@ public final class Engine {
         runtime.programs = programs
         runtime.cueIndex = cueIndex
         runtime.cueStartedAt = time
+        runtime.storedEffects = effects(for: cues[cueIndex])
         if links {
             if let previousCueID, previousCueID != cueID {
                 fireCueLinks(previousCueID, when: .release, chain: chain)
@@ -630,6 +662,7 @@ public final class Engine {
             cueFade = 0
         }
         runtime.programs = [:]
+        runtime.storedEffects = []
         runtime.frozen = values
         runtime.releasing = true
         runtime.releaseStart = time
@@ -945,5 +978,6 @@ final class PlaybackRuntime {
     var cueIndex: Int?
     var cueStartedAt = 0.0
     var programs: [FixtureAttribute: AttrProgram] = [:]
+    var storedEffects: [CueEffect] = []
     var frozen: [FixtureAttribute: Double]?
 }

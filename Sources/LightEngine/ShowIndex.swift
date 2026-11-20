@@ -8,6 +8,7 @@ struct Slot {
     var universe: Int
     var address: Int
     var defaultValue: Double
+    var invert: Bool
 }
 
 /// Validated lookup tables for a show. Constructing this is the show's lint step.
@@ -85,7 +86,8 @@ final class ShowIndex {
                     resolution: channel.resolution,
                     universe: fixture.universe,
                     address: address,
-                    defaultValue: clamp01(channel.defaultValue)
+                    defaultValue: clamp01(channel.defaultValue),
+                    invert: channel.invert
                 )
                 built[key] = slot
                 fixtureSlots.append(slot)
@@ -108,6 +110,7 @@ final class ShowIndex {
                 slots: built,
                 label: "Preset \(preset.id)"
             )
+            try Self.checkEffects(preset.effects, fixtures: fixtures, label: "Preset \(preset.id)")
         }
         for cue in show.cues {
             for presetID in cue.presets where presets[presetID] == nil {
@@ -128,6 +131,7 @@ final class ShowIndex {
                 label: "Cue \(cue.id)"
             )
             try Self.checkLinks(cue.links, cues: cues, playbacks: playbacks, label: "Cue \(cue.id)")
+            try Self.checkEffects(cue.effects, fixtures: fixtures, label: "Cue \(cue.id)")
         }
         for playback in show.playbacks {
             if playback.priority >= 1_000_000 {
@@ -220,6 +224,14 @@ final class ShowIndex {
                 if slots[key] == nil {
                     throw LightError("\(label) sets \(fixtureID).\(attribute), which that fixture does not have")
                 }
+            }
+        }
+    }
+
+    private static func checkEffects(_ effects: [CueEffect], fixtures: [String: Fixture], label: String) throws {
+        for effect in effects {
+            for id in effect.fixtureIDs where fixtures[id] == nil {
+                throw LightError("\(label) effect \(effect.id) references unknown fixture \(id)")
             }
         }
     }
