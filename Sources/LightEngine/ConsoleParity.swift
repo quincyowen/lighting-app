@@ -1,0 +1,340 @@
+import Foundation
+
+/// Scales and offsets applied to a cue or a live frame while it runs.
+public struct LookModifier: Codable, Equatable {
+    public var dimmerScale: Double
+    public var hueShift: Double
+    public var fadeScale: Double
+    public var panOffset: Double
+    public var tiltOffset: Double
+    public var beatMultiplier: Double
+
+    public init(
+        dimmerScale: Double = 1,
+        hueShift: Double = 0,
+        fadeScale: Double = 1,
+        panOffset: Double = 0,
+        tiltOffset: Double = 0,
+        beatMultiplier: Double = 1
+    ) {
+        self.dimmerScale = dimmerScale
+        self.hueShift = hueShift
+        self.fadeScale = fadeScale
+        self.panOffset = panOffset
+        self.tiltOffset = tiltOffset
+        self.beatMultiplier = beatMultiplier
+    }
+
+    public static let identity = LookModifier()
+}
+
+public enum StoreMode: String, Codable, Equatable {
+    /// Replace the cue's fixture values with the programmer.
+    case store
+    /// Overwrite attributes the programmer is touching.
+    case update
+    /// Add programmer attributes the cue does not have yet.
+    case merge
+}
+
+public struct TrackingCell: Equatable {
+    public var cueID: String
+    public var fixture: String
+    public var attribute: String
+    public var value: Double
+    public var tracked: Bool
+}
+
+public enum SequenceTiming: String, Codable, Equatable {
+    case manual, seconds, beats
+}
+
+public struct SequenceStep: Codable, Equatable {
+    public var presetID: String
+    public var hold: Double
+
+    public init(presetID: String, hold: Double = 1) {
+        self.presetID = presetID
+        self.hold = hold
+    }
+}
+
+public struct Sequence: Codable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var steps: [SequenceStep]
+    public var timing: SequenceTiming
+    public var exclusiveGroup: String?
+
+    public init(id: String, name: String? = nil, steps: [SequenceStep], timing: SequenceTiming = .manual, exclusiveGroup: String? = nil) {
+        self.id = id
+        self.name = name ?? id
+        self.steps = steps
+        self.timing = timing
+        self.exclusiveGroup = exclusiveGroup
+    }
+}
+
+public struct LiveFrame: Codable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var kind: String
+    public var playbackID: String?
+    public var radioGroup: String?
+    public var alwaysOneActive: Bool
+
+    public init(id: String, title: String, kind: String = "button", playbackID: String? = nil, radioGroup: String? = nil, alwaysOneActive: Bool = false) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.playbackID = playbackID
+        self.radioGroup = radioGroup
+        self.alwaysOneActive = alwaysOneActive
+    }
+}
+
+public struct UniverseOutput: Codable, Equatable {
+    public var universe: Int
+    public var sacnPriority: Int
+    public var refreshHz: Double
+
+    public init(universe: Int, sacnPriority: Int = 100, refreshHz: Double = 44) {
+        self.universe = universe
+        self.sacnPriority = min(200, max(0, sacnPriority))
+        self.refreshHz = refreshHz
+    }
+}
+
+public struct ControlLogLine: Equatable {
+    public var time: Double
+    public var text: String
+}
+
+public enum MIDIVoice: Equatable {
+    case note(channel: Int, note: Int, velocity: Int, on: Bool)
+    case control(channel: Int, controller: Int, value: Int)
+    case program(channel: Int, program: Int)
+    case pitch(channel: Int, value: Int)
+    case clock, start, stop
+}
+
+public enum ConsoleParity {
+    public static func apply(_ modifier: LookModifier, attribute: String, value: Double) -> Double {
+        switch attribute {
+        case "dimmer", "intensity":
+            return clamp(value * modifier.dimmerScale)
+        case "pan":
+            return clamp(value + modifier.panOffset)
+        case "tilt":
+            return clamp(value + modifier.tiltOffset)
+        case "red", "green", "blue":
+            return value
+        default:
+            return clamp(value)
+        }
+    }
+
+    /// Rotate RGB by `turns` (1 is a full circle) and return the named channel.
+    public static func shiftHue(red: Double, green: Double, blue: Double, turns: Double, channel: String) -> Double {
+        let shifted = rotate(red: red, green: green, blue: blue, turns: turns)
+        switch channel {
+        case "red": return shifted.0
+        case "green": return shifted.1
+        default: return shifted.2
+        }
+    }
+
+    public static func write(_ cue: Cue, mode: StoreMode, programmer: [String: [String: Double]]) -> Cue {
+        var copy = cue
+        switch mode {
+        case .store:
+            var values: [String: [String: CueCell]] = [:]
+            for (fixture, attributes) in programmer {
+                values[fixture] = attributes.mapValues { CueCell(value: $0) }
+            }
+            copy.fixtureValues = values
+        case .update:
+            for (fixture, attributes) in programmer {
+                for (attribute, value) in attributes {
+                    copy.fixtureValues[fixture, default: [:]][attribute] = CueCell(value: value)
+                }
+            }
+        case .merge:
+            for (fixture, attributes) in programmer {
+                for (attribute, value) in attributes where copy.fixtureValues[fixture]?[attribute] == nil {
+                    copy.fixtureValues[fixture, default: [:]][attribute] = CueCell(value: value)
+                }
+            }
+        }
+        return copy
+    }
+
+    public static func tracking(cues: [Cue]) -> [TrackingCell] {
+        var carried: [String: Double] = [:]
+        var cells: [TrackingCell] = []
+        for cue in cues {
+            var seen: Set<String> = []
+            if cue.cueOnly { carried.removeAll() }
+            for (fixture, attributes) in cue.fixtureValues {
+                for (attribute, cell) in attributes where !cell.release {
+                    let key = "\(fixture).\(attribute)"
+                    seen.insert(key)
+                    carried[key] = cell.value
+                    cells.append(TrackingCell(cueID: cue.id, fixture: fixture, attribute: attribute, value: cell.value, tracked: false))
+                }
+            }
+            if !cue.cueOnly {
+                for (key, value) in carried where !seen.contains(key) {
+                    let parts = key.split(separator: ".", maxSplits: 1).map(String.init)
+                    guard parts.count == 2 else { continue }
+                    cells.append(TrackingCell(cueID: cue.id, fixture: parts[0], attribute: parts[1], value: value, tracked: true))
+                }
+            }
+        }
+        return cells
+    }
+
+    public static func matching(
+        _ fixtures: [Fixture],
+        typeID: String? = nil,
+        name: String? = nil,
+        near point: (x: Double, y: Double, z: Double)? = nil,
+        radius: Double = 0
+    ) -> [String] {
+        fixtures.filter { fixture in
+            if let typeID, fixture.typeID != typeID { return false }
+            if let name, !fixture.name.localizedCaseInsensitiveContains(name) { return false }
+            if let point {
+                let dx = (fixture.xMM ?? 0) - point.x
+                let dy = (fixture.yMM ?? 0) - point.y
+                let dz = (fixture.zMM ?? 0) - point.z
+                if sqrt(dx * dx + dy * dy + dz * dz) > radius { return false }
+            }
+            return true
+        }.map(\.id)
+    }
+
+    public static func sacnPriority(universe: Int, settings: ShowSettings, outputs: [UniverseOutput]) -> UInt8 {
+        let specific = outputs.first { $0.universe == universe }?.sacnPriority ?? settings.sacnPriority
+        return UInt8(min(200, max(0, specific)))
+    }
+
+    public static func fourteenBit(msb: Int, lsb: Int) -> Int {
+        (min(127, max(0, msb)) << 7) | min(127, max(0, lsb))
+    }
+
+    /// Relative jog. 1...63 moves forward, 65...127 moves backward.
+    public static func jog(value: Int) -> Int {
+        if value == 0 || value == 64 { return 0 }
+        if value < 64 { return value }
+        return value - 128
+    }
+
+    public static func parseMIDI(_ bytes: [UInt8]) -> [MIDIVoice] {
+        var voices: [MIDIVoice] = []
+        var index = 0
+        var status: UInt8 = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte >= 0xF8 {
+                switch byte {
+                case 0xF8: voices.append(.clock)
+                case 0xFA: voices.append(.start)
+                case 0xFC: voices.append(.stop)
+                default: break
+                }
+                index += 1
+                continue
+            }
+            if byte & 0x80 != 0 {
+                status = byte
+                index += 1
+            }
+            let kind = status & 0xF0
+            let channel = Int(status & 0x0F) + 1
+            switch kind {
+            case 0x80, 0x90:
+                guard index + 1 < bytes.count else { return voices }
+                let note = Int(bytes[index])
+                let velocity = Int(bytes[index + 1])
+                index += 2
+                let on = kind == 0x90 && velocity > 0
+                voices.append(.note(channel: channel, note: note, velocity: velocity, on: on))
+            case 0xB0:
+                guard index + 1 < bytes.count else { return voices }
+                voices.append(.control(channel: channel, controller: Int(bytes[index]), value: Int(bytes[index + 1])))
+                index += 2
+            case 0xC0:
+                guard index < bytes.count else { return voices }
+                voices.append(.program(channel: channel, program: Int(bytes[index])))
+                index += 1
+            case 0xE0:
+                guard index + 1 < bytes.count else { return voices }
+                let value = fourteenBit(msb: Int(bytes[index + 1]), lsb: Int(bytes[index]))
+                voices.append(.pitch(channel: channel, value: value))
+                index += 2
+            default:
+                index += 1
+            }
+        }
+        return voices
+    }
+
+    private static func rotate(red: Double, green: Double, blue: Double, turns: Double) -> (Double, Double, Double) {
+        let angle = turns * 2 * Double.pi
+        let cosA = cos(angle)
+        let sinA = sin(angle)
+        let matrix: [(Double, Double, Double)] = [
+            (0.213 + cosA * 0.787 - sinA * 0.213, 0.715 - cosA * 0.715 - sinA * 0.715, 0.072 - cosA * 0.072 + sinA * 0.928),
+            (0.213 - cosA * 0.213 + sinA * 0.143, 0.715 + cosA * 0.285 + sinA * 0.140, 0.072 - cosA * 0.072 - sinA * 0.283),
+            (0.213 - cosA * 0.213 - sinA * 0.787, 0.715 - cosA * 0.715 + sinA * 0.715, 0.072 + cosA * 0.928 + sinA * 0.072),
+        ]
+        func dot(_ row: (Double, Double, Double)) -> Double {
+            clamp(row.0 * red + row.1 * green + row.2 * blue)
+        }
+        return (dot(matrix[0]), dot(matrix[1]), dot(matrix[2]))
+    }
+
+    private static func clamp(_ value: Double) -> Double { min(1, max(0, value)) }
+}
+
+public struct TapTempo {
+    public private(set) var bpm: Double
+    private var taps: [Double] = []
+
+    public init(bpm: Double = 120) {
+        self.bpm = bpm
+    }
+
+    public mutating func tap(at time: Double) -> Double {
+        if let last = taps.last, time - last > 2 { taps.removeAll() }
+        taps.append(time)
+        if taps.count > 5 { taps.removeFirst() }
+        guard taps.count >= 2 else { return bpm }
+        let intervals = zip(taps, taps.dropFirst()).map { $1 - $0 }
+        let average = intervals.reduce(0, +) / Double(intervals.count)
+        if average > 0.05 { bpm = min(300, max(20, 60 / average)) }
+        return bpm
+    }
+}
+
+public struct SequencePlayer: Equatable {
+    public var index: Int
+    public var nextAt: Double
+
+    public init(index: Int = 0, nextAt: Double = 0) {
+        self.index = index
+        self.nextAt = nextAt
+    }
+
+    /// Returns the preset to recall when a step is due. Manual timing never auto-advances.
+    public mutating func due(sequence: Sequence, now: Double, bpm: Double) -> String? {
+        guard sequence.timing != .manual, sequence.steps.indices.contains(index) else { return nil }
+        guard now + 0.000_1 >= nextAt else { return nil }
+        let step = sequence.steps[index]
+        let seconds = sequence.timing == .beats ? step.hold * 60 / max(bpm, 1) : step.hold
+        index = sequence.steps.isEmpty ? 0 : (index + 1) % sequence.steps.count
+        nextAt = now + max(0.05, seconds)
+        return sequence.steps[index].presetID
+    }
+}

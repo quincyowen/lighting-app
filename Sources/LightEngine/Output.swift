@@ -104,6 +104,7 @@ public final class SACNOutput: DMXOutput {
     public let unicastHost: String?
     public let multicast: Bool
     public var priority: UInt8
+    public var universePriorities: [Int: UInt8] = [:]
     public var sourceName: String
     public let cid: [UInt8]
     public private(set) var packetsSent = 0
@@ -140,7 +141,7 @@ public final class SACNOutput: DMXOutput {
                 universe: universe,
                 slots: slots,
                 sequence: sequence,
-                priority: priority,
+                priority: universePriorities[universe] ?? priority,
                 sourceName: sourceName,
                 cid: cid
             )

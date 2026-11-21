@@ -61,6 +61,10 @@ final class ShowSession: ObservableObject {
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
     private let osc = OSCListener()
+    private var undoStack: [Show] = []
+    private var redoStack: [Show] = []
+    private var applyingHistory = false
+    private var programmerClipboard: [String: [String: Double]] = [:]
     nonisolated(unsafe) private var localHotkeyMonitor: Any?
     nonisolated(unsafe) private var globalHotkeyMonitor: Any?
     private var oscPort: Int
@@ -270,6 +274,11 @@ final class ShowSession: ObservableObject {
         // Text fields and steppers write their current value during layout.
         // Publishing that again retriggers layout forever.
         guard copy != show else { return }
+        if !applyingHistory {
+            undoStack.append(show)
+            if undoStack.count > 30 { undoStack.removeFirst(undoStack.count - 30) }
+            redoStack.removeAll()
+        }
         show = copy
         syncSpatialPreview()
         scheduleRebuild()
@@ -1215,6 +1224,48 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(show)
+        applyingHistory = true
+        show = previous
+        scheduleRebuild()
+        markDirty()
+        applyingHistory = false
+        status = "Undo"
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(show)
+        applyingHistory = true
+        show = next
+        scheduleRebuild()
+        markDirty()
+        applyingHistory = false
+        status = "Redo"
+    }
+
+    func copyProgrammer() {
+        programmerClipboard = host.programmerSnapshot()
+        status = "Copied programmer"
+    }
+
+    func pasteProgrammer() {
+        let targets = selectedFixtureIDs.isEmpty ? Array(programmerClipboard.keys) : Array(selectedFixtureIDs)
+        host.pasteProgrammer(programmerClipboard, onto: targets)
+        publishNow()
+    }
+
+    func storeSelectedCue(_ mode: StoreMode) {
+        guard let cueID = selectedCueID, let cue = show.cues.first(where: { $0.id == cueID }) else { return }
+        let written = ConsoleParity.write(cue, mode: mode, programmer: host.programmerSnapshot())
+        updateCue(cueID) { cue in
+            cue.fixtureValues = written.fixtureValues
+        }
+        status = mode.rawValue.capitalized
+    }
+
     func save() {
         if let fileURL {
             write(to: fileURL)
@@ -1252,7 +1303,7 @@ final class ShowSession: ObservableObject {
         host.outputUniverses()
     }
 
-    private func perform(_ body: (Engine) throws -> Void) {
+    func perform(_ body: (Engine) throws -> Void) {
         do {
             try host.command(body)
         } catch {
@@ -1350,8 +1401,24 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func saveACopy() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(slugFile(show.name)) copy.json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        write(to: url)
+    }
+
     private func write(to url: URL, quiet: Bool = false) {
         do {
+            if FileManager.default.fileExists(atPath: url.path) {
+                let folder = url.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+                let backup = folder.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-\(stamp).json")
+                try? FileManager.default.copyItem(at: url, to: backup)
+            }
             try ShowFile.write(show, to: url)
             if !quiet { status = "Saved \(url.lastPathComponent)" }
         } catch {

@@ -149,6 +149,14 @@ final class EngineHost {
         queue.sync { try? engine.handleOSC(data) }
     }
 
+    func programmerSnapshot() -> [String: [String: Double]] {
+        queue.sync { engine.programmerSnapshot() }
+    }
+
+    func pasteProgrammer(_ values: [String: [String: Double]], onto fixtures: [String]) {
+        queue.sync { engine.pasteProgrammer(values, onto: fixtures) }
+    }
+
     func clearControls(_ request: HotkeyLearn) -> [HotkeyBinding] {
         queue.sync { engine.clearControls(request) }
     }

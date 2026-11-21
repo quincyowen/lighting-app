@@ -85,6 +85,21 @@ public final class Engine {
     private var hotkeys = HotkeyRouter()
     /// Last group a hotkey selected. The app reads this to highlight the stage.
     public private(set) var hotkeyGroupID: String?
+    public private(set) var blind = false
+    public private(set) var freeze = false
+    public private(set) var soloFixtures: Set<String> = []
+    public private(set) var identifyFixtures: Set<String> = []
+    public private(set) var tapBPM: Double = 120
+    public private(set) var controlLog: [ControlLogLine] = []
+    public private(set) var dmxIn: [Int: [UInt8]] = [:]
+    public private(set) var learnedDMX: (universe: Int, address: Int)?
+    public var learningDMX = false
+    private var cueModifiers: [String: LookModifier] = [:]
+    private var livePresets: [String: [FixtureAttribute: Double]] = [:]
+    private var sequencePlayers: [String: SequencePlayer] = [:]
+    private var tap = TapTempo()
+    private var midiClockTicks = 0
+    private var midiClockStarted: Double?
 
     public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
         self.show = show
@@ -100,6 +115,8 @@ public final class Engine {
         lastFinal = index.defaults
         currentPage = show.pages.first?.id
         hotkeys = HotkeyRouter(bindings: show.hotkeys, locked: show.hotkeysLocked)
+        tapBPM = show.tapBPM
+        tap = TapTempo(bpm: show.tapBPM)
     }
 
     public func setHotkeys(_ bindings: [HotkeyBinding], locked: Bool) {
@@ -160,10 +177,13 @@ public final class Engine {
             throw LightError("Unknown preset \(id)")
         }
         let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
+        var written: [FixtureAttribute: Double] = [:]
         func write(fixture: String, attribute: String, value: Double) {
             let key = FixtureAttribute(fixture: fixture, attribute: attribute)
             guard index.slots[key] != nil else { return }
-            programmerValues[key] = clamp01(value)
+            let clamped = clamp01(value)
+            programmerValues[key] = clamped
+            written[key] = clamped
         }
         for (groupID, attributes) in preset.groupValues {
             guard let group = lookup[groupID] else { continue }
@@ -177,6 +197,14 @@ public final class Engine {
             for (attribute, cell) in attributes where !cell.release {
                 write(fixture: fixtureID, attribute: attribute, value: cell.value)
             }
+        }
+        if preset.live {
+            if let group = preset.exclusiveGroup {
+                for other in show.presets where other.id != preset.id && other.exclusiveGroup == group {
+                    livePresets.removeValue(forKey: other.id)
+                }
+            }
+            livePresets[preset.id] = written
         }
         programmerEnabled = true
         render()
@@ -207,6 +235,8 @@ public final class Engine {
 
     public func tick() {
         fireDueLinks()
+        advanceHolds()
+        advanceSequences()
         render()
     }
 
@@ -404,6 +434,135 @@ public final class Engine {
         render()
     }
 
+    public func clearProgrammer(fixtures: Set<String>) {
+        programmerValues = programmerValues.filter { !fixtures.contains($0.key.fixture) }
+        render()
+    }
+
+    public func programmerSnapshot() -> [String: [String: Double]] {
+        var values: [String: [String: Double]] = [:]
+        for (key, value) in programmerValues {
+            values[key.fixture, default: [:]][key.attribute] = value
+        }
+        return values
+    }
+
+    public func pasteProgrammer(_ values: [String: [String: Double]], onto fixtures: [String]) {
+        let source = values.values.first ?? [:]
+        for fixture in fixtures {
+            for (attribute, value) in source {
+                let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+                guard index.slots[key] != nil else { continue }
+                programmerValues[key] = clamp01(value)
+            }
+        }
+        programmerEnabled = true
+        render()
+    }
+
+    public func setBlind(_ on: Bool) {
+        blind = on
+        render()
+    }
+
+    public func setFreeze(_ on: Bool) {
+        freeze = on
+        render()
+    }
+
+    public func identify(_ id: String, on: Bool) {
+        if on { identifyFixtures.insert(id) } else { identifyFixtures.remove(id) }
+        render()
+    }
+
+    public func solo(_ ids: Set<String>, on: Bool) {
+        soloFixtures = on ? ids : []
+        render()
+    }
+
+    public func highlight(_ ids: Set<String>, on: Bool) {
+        if !on {
+            programmerValues = programmerValues.filter { !ids.contains($0.key.fixture) }
+            render()
+            return
+        }
+        for fixture in show.fixtures where ids.contains(fixture.id) {
+            guard let type = index.types[fixture.typeID],
+                  let mode = type.modes.first(where: { $0.id == fixture.modeID }) else { continue }
+            for channel in mode.channels where !channel.gap {
+                let key = FixtureAttribute(fixture: fixture.id, attribute: channel.attribute)
+                guard index.slots[key] != nil else { continue }
+                programmerValues[key] = channel.highlight ?? (channel.kind == .intensity || channel.kind == .color ? 1 : 0.5)
+            }
+        }
+        programmerEnabled = true
+        blind = false
+        render()
+    }
+
+    public func tapTempo() -> Double {
+        tapBPM = tap.tap(at: time)
+        log("Tap \(Int(tapBPM.rounded())) BPM")
+        return tapBPM
+    }
+
+    public func ingestMIDI(_ bytes: [UInt8]) {
+        for voice in ConsoleParity.parseMIDI(bytes) {
+            log("MIDI \(voice)")
+            switch voice {
+            case .note(let channel, let note, let velocity, let on):
+                _ = try? handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: on)
+            case .control(let channel, let controller, let value):
+                _ = try? handleMIDIControl(channel: channel, controller: controller, value: value)
+            case .clock:
+                midiClockTicks += 1
+                if midiClockTicks % 24 == 0 {
+                    if let start = midiClockStarted, time - start > 0.05 {
+                        tapBPM = min(300, max(20, 60 / (time - start)))
+                    }
+                    midiClockStarted = time
+                }
+            case .start, .stop:
+                midiClockTicks = 0
+                midiClockStarted = nil
+            case .program, .pitch:
+                break
+            }
+        }
+    }
+
+    public func observeDMX(universe: Int, slots: [UInt8]) {
+        let previous = dmxIn[universe] ?? []
+        dmxIn[universe] = slots
+        log("DMX in universe \(universe)")
+        guard learningDMX else { return }
+        for index in slots.indices where slots[index] > 0 && (index >= previous.count || previous[index] != slots[index]) {
+            learnedDMX = (universe, index + 1)
+            learningDMX = false
+            log("DMX learn U\(universe).\(index + 1)")
+            break
+        }
+    }
+
+    public func startSequence(_ id: String) throws {
+        guard let sequence = show.sequences.first(where: { $0.id == id }), let first = sequence.steps.first else {
+            throw LightError("Unknown sequence \(id)")
+        }
+        if let group = sequence.exclusiveGroup {
+            for other in show.sequences where other.id != id && other.exclusiveGroup == group {
+                sequencePlayers.removeValue(forKey: other.id)
+            }
+        }
+        sequencePlayers[id] = SequencePlayer(index: 0, nextAt: time + max(0.05, first.hold))
+        try recallPreset(first.presetID)
+        log("Sequence \(id)")
+    }
+
+    private func log(_ text: String) {
+        controlLog.append(ControlLogLine(time: time, text: text))
+        if controlLog.count > 80 { controlLog.removeFirst(controlLog.count - 80) }
+    }
+
     public func park(fixture: String, attribute: String, value: Double?) throws {
         let key = FixtureAttribute(fixture: fixture, attribute: attribute)
         guard index.slots[key] != nil else {
@@ -585,7 +744,13 @@ public final class Engine {
         applyEffects(&levels)
         applyCueEffects(&levels)
         applySpatialPreview(&levels)
-        if programmerEnabled {
+        for values in livePresets.values {
+            for (key, value) in values where parked[key] == nil {
+                levels[key] = value
+                lastOwners[key] = "@live"
+            }
+        }
+        if programmerEnabled && !blind {
             for (key, value) in programmerValues where parked[key] == nil {
                 levels[key] = value
                 lastOwners[key] = Self.programmerOwnerID
@@ -594,15 +759,23 @@ public final class Engine {
         for (key, value) in parked {
             levels[key] = value
         }
+        applyDesk(&levels)
         if blackout || grandMaster != 1 {
             for key in levels.keys where index.isIntensity(key) {
+                if grandMaster != 1, ignoresMaster(key) { continue }
                 var value = (levels[key] ?? 0) * grandMaster
                 if blackout { value = 0 }
                 levels[key] = value
             }
         }
+        applyIdentify(&levels)
         finalLevels = levels
         lastFinal = levels
+        if freeze, hasRendered {
+            output.send(universes: universes, at: time)
+            stream.publish(makeSnapshot())
+            return
+        }
         let buffers = renderBuffers(levels)
         universes = buffers
         hasRendered = true
@@ -618,12 +791,83 @@ public final class Engine {
         }
         for slot in index.slots.values {
             guard var buffer = buffers[slot.universe] else { continue }
+            if disabled(slot.key.fixture) {
+                DMXEncode.write(value: 0, resolution: slot.resolution, into: &buffer, address: slot.address)
+                buffers[slot.universe] = buffer
+                continue
+            }
             var value = levels[slot.key] ?? slot.defaultValue
             if slot.invert { value = 1 - value }
             DMXEncode.write(value: value, resolution: slot.resolution, into: &buffer, address: slot.address)
             buffers[slot.universe] = buffer
         }
         return buffers
+    }
+
+    private func fixture(_ id: String) -> Fixture? {
+        show.fixtures.first { $0.id == id }
+    }
+
+    private func disabled(_ id: String) -> Bool {
+        fixture(id)?.disabled == true
+    }
+
+    private func ignoresMaster(_ key: FixtureAttribute) -> Bool {
+        fixture(key.fixture)?.ignoreGrandMaster == true
+    }
+
+    private func applyDesk(_ levels: inout [FixtureAttribute: Double]) {
+        for (playbackID, modifier) in cueModifiers {
+            guard runtimes[playbackID]?.active == true, runtimes[playbackID]?.releasing != true else { continue }
+            for key in Array(levels.keys) where lastOwners[key] == playbackID {
+                levels[key] = ConsoleParity.apply(modifier, attribute: key.attribute, value: levels[key] ?? 0)
+            }
+            if modifier.hueShift != 0 {
+                var fixtures: Set<String> = []
+                for key in levels.keys where lastOwners[key] == playbackID && ["red", "green", "blue"].contains(key.attribute) {
+                    fixtures.insert(key.fixture)
+                }
+                for fixture in fixtures {
+                    let red = levels[FixtureAttribute(fixture: fixture, attribute: "red")] ?? 0
+                    let green = levels[FixtureAttribute(fixture: fixture, attribute: "green")] ?? 0
+                    let blue = levels[FixtureAttribute(fixture: fixture, attribute: "blue")] ?? 0
+                    levels[FixtureAttribute(fixture: fixture, attribute: "red")] = ConsoleParity.shiftHue(red: red, green: green, blue: blue, turns: modifier.hueShift, channel: "red")
+                    levels[FixtureAttribute(fixture: fixture, attribute: "green")] = ConsoleParity.shiftHue(red: red, green: green, blue: blue, turns: modifier.hueShift, channel: "green")
+                    levels[FixtureAttribute(fixture: fixture, attribute: "blue")] = ConsoleParity.shiftHue(red: red, green: green, blue: blue, turns: modifier.hueShift, channel: "blue")
+                }
+            }
+        }
+        if !soloFixtures.isEmpty {
+            for key in Array(levels.keys) where index.isIntensity(key) && !soloFixtures.contains(key.fixture) {
+                levels[key] = 0
+            }
+        }
+    }
+
+    private func applyIdentify(_ levels: inout [FixtureAttribute: Double]) {
+        for id in identifyFixtures where !disabled(id) {
+            let key = FixtureAttribute(fixture: id, attribute: "dimmer")
+            if index.slots[key] != nil { levels[key] = 1 }
+        }
+    }
+
+    private func advanceHolds() {
+        for playback in show.playbacks {
+            guard let runtime = runtimes[playback.id], let until = runtime.holdUntil, time >= until else { continue }
+            runtime.holdUntil = nil
+            try? go(playback.id)
+        }
+    }
+
+    private func advanceSequences() {
+        for sequence in show.sequences {
+            guard var player = sequencePlayers[sequence.id] else { continue }
+            if let preset = player.due(sequence: sequence, now: time, bpm: tapBPM) {
+                try? recallPreset(preset)
+                log("Sequence \(sequence.id) \(preset)")
+            }
+            sequencePlayers[sequence.id] = player
+        }
     }
 
     private func effects(for cue: Cue) -> [CueEffect] {
@@ -743,7 +987,7 @@ public final class Engine {
                 values: values
             ))
         }
-        if programmerEnabled && excluding != Self.programmerOwnerID {
+        if programmerEnabled && !blind && excluding != Self.programmerOwnerID {
             let values = programmerValues.mapValues { MergeValue(value: $0, releaseProgress: 0) }
             inputs.append(MergeInput(
                 id: Self.programmerOwnerID,
@@ -870,6 +1114,13 @@ public final class Engine {
         runtime.programs = programs
         runtime.cueIndex = cueIndex
         runtime.cueStartedAt = time
+        cueModifiers[playback.id] = cues[cueIndex].modifier
+        if let hold = cues[cueIndex].hold {
+            let scale = max(0.05, cues[cueIndex].modifier?.fadeScale ?? 1)
+            runtime.holdUntil = time + hold * scale
+        } else {
+            runtime.holdUntil = nil
+        }
         runtime.storedEffects = effects(for: cues[cueIndex])
         if links {
             if let previousCueID, previousCueID != cueID {
@@ -1228,6 +1479,7 @@ final class PlaybackRuntime {
     var wasActiveBeforeFlash = false
     var cueIndex: Int?
     var cueStartedAt = 0.0
+    var holdUntil: Double?
     var programs: [FixtureAttribute: AttrProgram] = [:]
     var storedEffects: [CueEffect] = []
     var frozen: [FixtureAttribute: Double]?

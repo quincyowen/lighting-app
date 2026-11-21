@@ -537,6 +537,13 @@ public struct Fixture: Codable, Equatable {
     public var roll: Double?
     /// Per-beam venue positions. Empty means each cell is derived from the fixture pose.
     public var beams: [BeamPose]
+    /// A disabled fixture stays patched and sends zeros.
+    public var disabled: Bool
+    /// Intensity ignores the grand master. Blackout still reaches it.
+    public var ignoreGrandMaster: Bool
+    /// Pixel grid recorded at patch time.
+    public var pixelsWide: Int?
+    public var pixelsHigh: Int?
 
     public init(
         id: String,
@@ -559,7 +566,11 @@ public struct Fixture: Codable, Equatable {
         zMM: Double? = nil,
         pitch: Double? = nil,
         roll: Double? = nil,
-        beams: [BeamPose] = []
+        beams: [BeamPose] = [],
+        disabled: Bool = false,
+        ignoreGrandMaster: Bool = false,
+        pixelsWide: Int? = nil,
+        pixelsHigh: Int? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -582,12 +593,17 @@ public struct Fixture: Codable, Equatable {
         self.pitch = pitch
         self.roll = roll
         self.beams = beams
+        self.disabled = disabled
+        self.ignoreGrandMaster = ignoreGrandMaster
+        self.pixelsWide = pixelsWide
+        self.pixelsHigh = pixelsHigh
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, universe, address, neverMoveInBlack, stageX, stageY
         case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
         case xMM, yMM, zMM, pitch, roll, beams
+        case disabled, ignoreGrandMaster, pixelsWide, pixelsHigh
         case typeID = "type"
         case modeID = "mode"
     }
@@ -615,6 +631,10 @@ public struct Fixture: Codable, Equatable {
         pitch = try c.decodeIfPresent(Double.self, forKey: .pitch)
         roll = try c.decodeIfPresent(Double.self, forKey: .roll)
         beams = try c.decodeIfPresent([BeamPose].self, forKey: .beams) ?? []
+        disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+        ignoreGrandMaster = try c.decodeIfPresent(Bool.self, forKey: .ignoreGrandMaster) ?? false
+        pixelsWide = try c.decodeIfPresent(Int.self, forKey: .pixelsWide)
+        pixelsHigh = try c.decodeIfPresent(Int.self, forKey: .pixelsHigh)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -640,6 +660,10 @@ public struct Fixture: Codable, Equatable {
         try c.encodeIfPresent(pitch, forKey: .pitch)
         try c.encodeIfPresent(roll, forKey: .roll)
         if !beams.isEmpty { try c.encode(beams, forKey: .beams) }
+        if disabled { try c.encode(disabled, forKey: .disabled) }
+        if ignoreGrandMaster { try c.encode(ignoreGrandMaster, forKey: .ignoreGrandMaster) }
+        try c.encodeIfPresent(pixelsWide, forKey: .pixelsWide)
+        try c.encodeIfPresent(pixelsHigh, forKey: .pixelsHigh)
     }
 }
 
@@ -802,23 +826,31 @@ public struct Preset: Codable, Equatable {
     public var groupValues: [String: [String: CueCell]]
     public var fixtureValues: [String: [String: CueCell]]
     public var effects: [CueEffect]
+    /// Recalling one preset in the group releases the others.
+    public var exclusiveGroup: String?
+    /// A live preset sits above cues and under the programmer.
+    public var live: Bool
 
     public init(
         id: String,
         name: String? = nil,
         groupValues: [String: [String: CueCell]] = [:],
         fixtureValues: [String: [String: CueCell]] = [:],
-        effects: [CueEffect] = []
+        effects: [CueEffect] = [],
+        exclusiveGroup: String? = nil,
+        live: Bool = false
     ) {
         self.id = id
         self.name = name ?? id
         self.groupValues = groupValues
         self.fixtureValues = fixtureValues
         self.effects = effects
+        self.exclusiveGroup = exclusiveGroup
+        self.live = live
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, groupValues, fixtureValues, effects
+        case id, name, groupValues, fixtureValues, effects, exclusiveGroup, live
     }
 
     public init(from decoder: Decoder) throws {
@@ -828,6 +860,8 @@ public struct Preset: Codable, Equatable {
         groupValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .groupValues) ?? [:]
         fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
         effects = try c.decodeIfPresent([CueEffect].self, forKey: .effects) ?? []
+        exclusiveGroup = try c.decodeIfPresent(String.self, forKey: .exclusiveGroup)
+        live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -837,6 +871,8 @@ public struct Preset: Codable, Equatable {
         try c.encode(groupValues, forKey: .groupValues)
         try c.encode(fixtureValues, forKey: .fixtureValues)
         if !effects.isEmpty { try c.encode(effects, forKey: .effects) }
+        try c.encodeIfPresent(exclusiveGroup, forKey: .exclusiveGroup)
+        if live { try c.encode(live, forKey: .live) }
     }
 }
 
@@ -1135,6 +1171,9 @@ public struct Cue: Codable, Equatable {
     /// Macro steps for this cue. They do not run when some other cue on the list is current.
     public var links: [LinkedAction]
     public var effects: [CueEffect]
+    /// Seconds the cue stays before the list advances. Nil waits for GO.
+    public var hold: Double?
+    public var modifier: LookModifier?
 
     public init(
         id: String,
@@ -1152,7 +1191,9 @@ public struct Cue: Codable, Equatable {
         groupValues: [String: [String: CueCell]] = [:],
         fixtureValues: [String: [String: CueCell]] = [:],
         links: [LinkedAction] = [],
-        effects: [CueEffect] = []
+        effects: [CueEffect] = [],
+        hold: Double? = nil,
+        modifier: LookModifier? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -1170,11 +1211,14 @@ public struct Cue: Codable, Equatable {
         self.fixtureValues = fixtureValues
         self.links = links
         self.effects = effects
+        self.hold = hold
+        self.modifier = modifier
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, fadeIn, fadeOut, delay, snapDelay, fullRig, fullRigGroup
         case cueOnly, dontPrePosition, blackoutWhileMoving, presets, groupValues, fixtureValues, links, effects
+        case hold, modifier
     }
 
     public init(from decoder: Decoder) throws {
@@ -1195,6 +1239,8 @@ public struct Cue: Codable, Equatable {
         fixtureValues = try c.decodeIfPresent([String: [String: CueCell]].self, forKey: .fixtureValues) ?? [:]
         links = try c.decodeIfPresent([LinkedAction].self, forKey: .links) ?? []
         effects = try c.decodeIfPresent([CueEffect].self, forKey: .effects) ?? []
+        hold = try c.decodeIfPresent(Double.self, forKey: .hold)
+        modifier = try c.decodeIfPresent(LookModifier.self, forKey: .modifier)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1215,6 +1261,8 @@ public struct Cue: Codable, Equatable {
         try c.encode(fixtureValues, forKey: .fixtureValues)
         try c.encode(links, forKey: .links)
         if !effects.isEmpty { try c.encode(effects, forKey: .effects) }
+        try c.encodeIfPresent(hold, forKey: .hold)
+        try c.encodeIfPresent(modifier, forKey: .modifier)
     }
 }
 
@@ -1338,16 +1386,38 @@ public struct Page: Codable, Equatable {
     public var id: Int
     public var name: String
     public var playbackIDs: [String]
+    public var frames: [LiveFrame]
+    public var fade: Double
 
-    public init(id: Int, name: String? = nil, playbackIDs: [String]) {
+    public init(id: Int, name: String? = nil, playbackIDs: [String], frames: [LiveFrame] = [], fade: Double = 0) {
         self.id = id
         self.name = name ?? "Page \(id)"
         self.playbackIDs = playbackIDs
+        self.frames = frames
+        self.fade = fade
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, frames, fade
         case playbackIDs = "playbacks"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Page \(id)"
+        playbackIDs = try c.decodeIfPresent([String].self, forKey: .playbackIDs) ?? []
+        frames = try c.decodeIfPresent([LiveFrame].self, forKey: .frames) ?? []
+        fade = try c.decodeIfPresent(Double.self, forKey: .fade) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(playbackIDs, forKey: .playbackIDs)
+        if !frames.isEmpty { try c.encode(frames, forKey: .frames) }
+        if fade != 0 { try c.encode(fade, forKey: .fade) }
     }
 }
 
@@ -1537,6 +1607,9 @@ public struct Show: Codable, Equatable {
     public var hotkeysLocked: Bool
     /// Also listen while another app is in front. Requires Accessibility permission.
     public var globalHotkeys: Bool
+    public var sequences: [Sequence]
+    public var universeOutputs: [UniverseOutput]
+    public var tapBPM: Double
 
     public init(
         name: String,
@@ -1552,7 +1625,10 @@ public struct Show: Codable, Equatable {
         scene: StageScene? = nil,
         hotkeys: [HotkeyBinding] = [],
         hotkeysLocked: Bool = false,
-        globalHotkeys: Bool = false
+        globalHotkeys: Bool = false,
+        sequences: [Sequence] = [],
+        universeOutputs: [UniverseOutput] = [],
+        tapBPM: Double = 120
     ) {
         self.name = name
         self.settings = settings
@@ -1568,11 +1644,14 @@ public struct Show: Codable, Equatable {
         self.hotkeys = hotkeys
         self.hotkeysLocked = hotkeysLocked
         self.globalHotkeys = globalHotkeys
+        self.sequences = sequences
+        self.universeOutputs = universeOutputs
+        self.tapBPM = tapBPM
     }
 
     private enum CodingKeys: String, CodingKey {
         case name, settings, fixtureTypes, fixtures, groups, presets, cues, playbacks, pages, midi, scene
-        case hotkeys, hotkeysLocked, globalHotkeys
+        case hotkeys, hotkeysLocked, globalHotkeys, sequences, universeOutputs, tapBPM
     }
 
     public init(from decoder: Decoder) throws {
@@ -1591,6 +1670,9 @@ public struct Show: Codable, Equatable {
         hotkeys = try c.decodeIfPresent([HotkeyBinding].self, forKey: .hotkeys) ?? []
         hotkeysLocked = try c.decodeIfPresent(Bool.self, forKey: .hotkeysLocked) ?? false
         globalHotkeys = try c.decodeIfPresent(Bool.self, forKey: .globalHotkeys) ?? false
+        sequences = try c.decodeIfPresent([Sequence].self, forKey: .sequences) ?? []
+        universeOutputs = try c.decodeIfPresent([UniverseOutput].self, forKey: .universeOutputs) ?? []
+        tapBPM = try c.decodeIfPresent(Double.self, forKey: .tapBPM) ?? 120
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1609,6 +1691,9 @@ public struct Show: Codable, Equatable {
         if !hotkeys.isEmpty { try c.encode(hotkeys, forKey: .hotkeys) }
         if hotkeysLocked { try c.encode(hotkeysLocked, forKey: .hotkeysLocked) }
         if globalHotkeys { try c.encode(globalHotkeys, forKey: .globalHotkeys) }
+        if !sequences.isEmpty { try c.encode(sequences, forKey: .sequences) }
+        if !universeOutputs.isEmpty { try c.encode(universeOutputs, forKey: .universeOutputs) }
+        if tapBPM != 120 { try c.encode(tapBPM, forKey: .tapBPM) }
     }
 
     public static func load(from url: URL) throws -> Show {

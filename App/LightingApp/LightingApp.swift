@@ -10,6 +10,10 @@ struct LightingApp: App {
             RootView()
                 .environmentObject(session)
         }
+        Window("Live", id: "live-desk") {
+            LiveView()
+                .environmentObject(session)
+        }
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Show") { session.newShow() }
@@ -40,6 +44,11 @@ struct LightingApp: App {
                     if session.locked { session.showUnlock = true } else { session.lock() }
                 }
                 .keyboardShortcut("l")
+                Button("Undo") { session.undo() }
+                    .keyboardShortcut("z")
+                Button("Redo") { session.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                Button("Save a Copy…") { session.saveACopy() }
                 Button("Clear Programmer") { session.clearProgrammer() }
                 Button("Cancel MIDI Learn") { session.cancelLearn() }
             }
@@ -53,7 +62,12 @@ struct LightingApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var session: ShowSession
+    @Environment(\.openWindow) private var openWindow
     @State private var unlockCode = ""
+
+    private func openLiveWindow() {
+        openWindow(id: "live-desk")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -145,6 +159,7 @@ struct RootView: View {
                 .buttonStyle(ConsoleChipStyle(selected: session.mode == .design))
                 .accessibilityIdentifier(AX.design)
             Button("Live") { session.mode = .live }
+            Button("Live Window") { openLiveWindow() }
                 .buttonStyle(ConsoleChipStyle(selected: session.mode == .live))
                 .accessibilityIdentifier(AX.live)
             Button(session.locked ? "Unlock" : "Lock") {
