@@ -486,6 +486,7 @@ struct CueEffectEditor: View {
                         }
                         Button("Remove") { mutate { $0.removeAll { $0.id == effect.id } } }
                             .buttonStyle(ConsoleChipStyle(selected: false))
+                            .assignControl(HotkeyLearn(action: .effect, mode: .hold, effectID: effect.id))
                     }
                     HStack {
                         Text("Hz")

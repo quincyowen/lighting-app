@@ -5,6 +5,7 @@ import Foundation
 /// CoreMIDI note input. ProPresenter macros and Ableton MIDI clips both show up as sources.
 final class MIDIInput {
     var onEvent: ((Int, Int, Int, Bool) -> Void)?
+    var onControl: ((Int, Int, Int) -> Void)?
     var onSourcesChanged: ((Int) -> Void)?
     private(set) var sourceCount = 0
     private var client = MIDIClientRef()
@@ -74,6 +75,15 @@ final class MIDIInput {
                 if status < 0xF0 && index + 1 >= bytes.count { continue }
             }
             let kind = status & 0xF0
+            let channel = Int(status & 0x0F) + 1
+            if kind == 0xB0 {
+                guard index + 1 < bytes.count else { break }
+                let controller = Int(bytes[index])
+                let value = Int(bytes[index + 1])
+                index += 2
+                onControl?(channel, controller, value)
+                continue
+            }
             guard kind == 0x90 || kind == 0x80 else {
                 index += 1
                 continue
@@ -82,7 +92,6 @@ final class MIDIInput {
             let note = Int(bytes[index])
             let velocity = Int(bytes[index + 1])
             index += 2
-            let channel = Int(status & 0x0F) + 1
             let noteOn = kind == 0x90 && velocity > 0
             onEvent?(channel, note, velocity, noteOn)
         }

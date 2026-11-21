@@ -54,6 +54,21 @@ public enum HotkeyAction: String, Codable, Equatable, CaseIterable {
     case effect
     case macro
     case cue
+    case preset
+    case fader
+}
+
+/// Where a control binding listens. Keyboard bindings stay the default so older show files still load.
+public enum ControlInput: String, Codable, Equatable {
+    case key, midiNote, midiCC, osc, companion
+}
+
+public enum ControlSource: Equatable {
+    case key(HotkeyChord)
+    case midiNote(channel: Int, number: Int)
+    case midiCC(channel: Int, number: Int)
+    case osc(String)
+    case companion(String)
 }
 
 /// One saved key. The show file stores the list. An empty list means "use the global default set".
@@ -66,8 +81,14 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
     public var cueID: String?
     public var groupID: String?
     public var effectID: String?
+    public var presetID: String?
     /// Grand-master level used by a grand-master hotkey. Nil means full on press and zero while held.
     public var level: Double?
+    public var input: ControlInput
+    public var midiChannel: Int?
+    public var midiNumber: Int?
+    public var oscAddress: String?
+    public var companionButton: String?
 
     public init(
         id: String,
@@ -78,7 +99,13 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         cueID: String? = nil,
         groupID: String? = nil,
         effectID: String? = nil,
-        level: Double? = nil
+        presetID: String? = nil,
+        level: Double? = nil,
+        input: ControlInput = .key,
+        midiChannel: Int? = nil,
+        midiNumber: Int? = nil,
+        oscAddress: String? = nil,
+        companionButton: String? = nil
     ) {
         self.id = id
         self.chord = chord
@@ -88,7 +115,54 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         self.cueID = cueID
         self.groupID = groupID
         self.effectID = effectID
+        self.presetID = presetID
         self.level = level
+        self.input = input
+        self.midiChannel = midiChannel
+        self.midiNumber = midiNumber
+        self.oscAddress = oscAddress
+        self.companionButton = companionButton
+    }
+
+    public var inputLabel: String {
+        switch input {
+        case .key:
+            return chord.label
+        case .midiNote:
+            return "Note \(midiChannel ?? 1).\(midiNumber ?? 0)"
+        case .midiCC:
+            return "CC \(midiChannel ?? 1).\(midiNumber ?? 0)"
+        case .osc:
+            return oscAddress ?? "OSC"
+        case .companion:
+            return "Deck \(companionButton ?? "")"
+        }
+    }
+
+    public func matches(_ source: ControlSource) -> Bool {
+        switch (input, source) {
+        case (.key, .key(let chord)):
+            return self.chord == chord
+        case (.midiNote, .midiNote(let channel, let number)):
+            return midiChannel == channel && midiNumber == number
+        case (.midiCC, .midiCC(let channel, let number)):
+            return midiChannel == channel && midiNumber == number
+        case (.osc, .osc(let address)):
+            return oscAddress == address
+        case (.companion, .companion(let button)):
+            return companionButton == button
+        default:
+            return false
+        }
+    }
+
+    public func sameTarget(as other: HotkeyLearn) -> Bool {
+        action == other.action
+            && playbackID == other.playbackID
+            && cueID == other.cueID
+            && groupID == other.groupID
+            && effectID == other.effectID
+            && presetID == other.presetID
     }
 
     public var summary: String {
@@ -106,7 +180,52 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         case .effect: return "Effect \(effectID ?? "")"
         case .macro: return "Macro \(cueID ?? "")"
         case .cue: return "Cue \(cueID ?? "")"
+        case .preset: return "Preset \(presetID ?? "")"
+        case .fader: return "Fader \(playbackID ?? "")"
         }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, chord, mode, action, playbackID, cueID, groupID, effectID, presetID, level
+        case input, midiChannel, midiNumber, oscAddress, companionButton
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        chord = try c.decodeIfPresent(HotkeyChord.self, forKey: .chord) ?? HotkeyChord(key: "")
+        mode = try c.decodeIfPresent(HotkeyMode.self, forKey: .mode) ?? .press
+        action = try c.decode(HotkeyAction.self, forKey: .action)
+        playbackID = try c.decodeIfPresent(String.self, forKey: .playbackID)
+        cueID = try c.decodeIfPresent(String.self, forKey: .cueID)
+        groupID = try c.decodeIfPresent(String.self, forKey: .groupID)
+        effectID = try c.decodeIfPresent(String.self, forKey: .effectID)
+        presetID = try c.decodeIfPresent(String.self, forKey: .presetID)
+        level = try c.decodeIfPresent(Double.self, forKey: .level)
+        input = try c.decodeIfPresent(ControlInput.self, forKey: .input) ?? .key
+        midiChannel = try c.decodeIfPresent(Int.self, forKey: .midiChannel)
+        midiNumber = try c.decodeIfPresent(Int.self, forKey: .midiNumber)
+        oscAddress = try c.decodeIfPresent(String.self, forKey: .oscAddress)
+        companionButton = try c.decodeIfPresent(String.self, forKey: .companionButton)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(chord, forKey: .chord)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(action, forKey: .action)
+        try c.encodeIfPresent(playbackID, forKey: .playbackID)
+        try c.encodeIfPresent(cueID, forKey: .cueID)
+        try c.encodeIfPresent(groupID, forKey: .groupID)
+        try c.encodeIfPresent(effectID, forKey: .effectID)
+        try c.encodeIfPresent(presetID, forKey: .presetID)
+        try c.encodeIfPresent(level, forKey: .level)
+        if input != .key { try c.encode(input, forKey: .input) }
+        try c.encodeIfPresent(midiChannel, forKey: .midiChannel)
+        try c.encodeIfPresent(midiNumber, forKey: .midiNumber)
+        try c.encodeIfPresent(oscAddress, forKey: .oscAddress)
+        try c.encodeIfPresent(companionButton, forKey: .companionButton)
     }
 }
 
@@ -117,7 +236,10 @@ public struct HotkeyLearn: Equatable {
     public var cueID: String?
     public var groupID: String?
     public var effectID: String?
+    public var presetID: String?
     public var level: Double?
+    /// When set, the next capture replaces every binding already on this item.
+    public var replace: Bool
 
     public init(
         action: HotkeyAction,
@@ -126,7 +248,9 @@ public struct HotkeyLearn: Equatable {
         cueID: String? = nil,
         groupID: String? = nil,
         effectID: String? = nil,
-        level: Double? = nil
+        presetID: String? = nil,
+        level: Double? = nil,
+        replace: Bool = false
     ) {
         self.action = action
         self.mode = mode
@@ -134,7 +258,9 @@ public struct HotkeyLearn: Equatable {
         self.cueID = cueID
         self.groupID = groupID
         self.effectID = effectID
+        self.presetID = presetID
         self.level = level
+        self.replace = replace
     }
 }
 
@@ -166,7 +292,7 @@ public enum HotkeyMap {
     public static func conflicts(in bindings: [HotkeyBinding]) -> [HotkeyConflict] {
         var found: [HotkeyConflict] = []
         var seen: [HotkeyChord: Int] = [:]
-        for binding in bindings {
+        for binding in bindings where binding.input == .key {
             seen[binding.chord, default: 0] += 1
             if let reason = reserved.first(where: { $0.0 == binding.chord })?.1 {
                 found.append(.reserved(binding.chord, reason))
@@ -243,6 +369,12 @@ public enum HotkeyMap {
             guard let id = binding.cueID else { return [] }
             if down { return [.cueNamed(id)] }
             return binding.playbackID.map { [.release($0)] } ?? []
+        case .preset:
+            guard down, let id = binding.presetID else { return [] }
+            return [.preset(id)]
+        case .fader:
+            guard let id = binding.playbackID else { return [] }
+            return [.fader(id, binding.level ?? (down ? 1 : 0))]
         }
     }
 }
@@ -274,13 +406,72 @@ public struct HotkeyRouter {
         learning = nil
     }
 
-    /// Stores the chord for the armed action. Key up is ignored. A locked map does not change.
-    public mutating func capture(_ chord: HotkeyChord, down: Bool) -> Bool {
+    /// Stores the next key, MIDI note, MIDI CC, OSC address, or Stream Deck button. Key-up and a locked map do nothing.
+    public mutating func capture(_ source: ControlSource, down: Bool) -> Bool {
         guard down, let pending = learning, !locked else { return false }
-        bindings.removeAll { $0.chord == chord }
-        let id = "hk-\(chord.label)-\(pending.action.rawValue)"
-        bindings.append(HotkeyBinding(
-            id: id,
+        if pending.replace {
+            bindings.removeAll { $0.sameTarget(as: pending) }
+        } else {
+            bindings.removeAll { $0.sameTarget(as: pending) && $0.matches(source) }
+        }
+        if case .key(let chord) = source {
+            bindings.removeAll { $0.input == .key && $0.chord == chord }
+        }
+        bindings.append(binding(pending, source: source))
+        learning = nil
+        return true
+    }
+
+    public mutating func clear(matching pending: HotkeyLearn) {
+        guard !locked else { return }
+        bindings.removeAll { $0.sameTarget(as: pending) }
+        learning = nil
+    }
+
+    public mutating func commands(for chord: HotkeyChord, down: Bool) -> [TriggerCommand] {
+        commands(matching: .key(chord), down: down, value: nil)
+    }
+
+    public mutating func commands(matching source: ControlSource, down: Bool, value: Double?) -> [TriggerCommand] {
+        bindings.filter { $0.matches(source) }.flatMap { binding in
+            if let value, binding.input == .midiCC, binding.action == .fader || binding.action == .grandMaster {
+                if binding.action == .fader, let id = binding.playbackID {
+                    return [TriggerCommand.fader(id, value)]
+                }
+                return [TriggerCommand.grandMaster(value)]
+            }
+            return HotkeyMap.commands(for: binding, down: down, latched: &latch)
+        }
+    }
+
+    private func binding(_ pending: HotkeyLearn, source: ControlSource) -> HotkeyBinding {
+        var chord = HotkeyChord(key: "")
+        var channel: Int?
+        var number: Int?
+        var address: String?
+        var button: String?
+        let input: ControlInput
+        switch source {
+        case .key(let value):
+            input = .key
+            chord = value
+        case .midiNote(let midiChannel, let midiNumber):
+            input = .midiNote
+            channel = midiChannel
+            number = midiNumber
+        case .midiCC(let midiChannel, let midiNumber):
+            input = .midiCC
+            channel = midiChannel
+            number = midiNumber
+        case .osc(let value):
+            input = .osc
+            address = value
+        case .companion(let value):
+            input = .companion
+            button = value
+        }
+        return HotkeyBinding(
+            id: "ctl-\(UUID().uuidString.prefix(8))",
             chord: chord,
             mode: pending.mode,
             action: pending.action,
@@ -288,16 +479,14 @@ public struct HotkeyRouter {
             cueID: pending.cueID,
             groupID: pending.groupID,
             effectID: pending.effectID,
-            level: pending.level
-        ))
-        learning = nil
-        return true
-    }
-
-    public mutating func commands(for chord: HotkeyChord, down: Bool) -> [TriggerCommand] {
-        bindings.filter { $0.chord == chord }.flatMap { binding in
-            HotkeyMap.commands(for: binding, down: down, latched: &latch)
-        }
+            presetID: pending.presetID,
+            level: pending.level,
+            input: input,
+            midiChannel: channel,
+            midiNumber: number,
+            oscAddress: address,
+            companionButton: button
+        )
     }
 
     public func conflicts() -> [HotkeyConflict] {

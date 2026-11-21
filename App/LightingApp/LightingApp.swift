@@ -68,6 +68,12 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             statusBar
         }
+        .overlay(alignment: .bottomTrailing) {
+            if session.showAssignControl {
+                AssignControlCard()
+                    .padding(16)
+            }
+        }
         .frame(minWidth: 1180, minHeight: 740)
         .background(ConsoleTheme.background)
         .foregroundStyle(ConsoleTheme.text)

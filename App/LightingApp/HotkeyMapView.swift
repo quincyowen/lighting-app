@@ -9,11 +9,12 @@ struct HotkeyMapView: View {
     @State private var groupID = ""
     @State private var cueID = ""
     @State private var effectID = ""
+    @State private var presetID = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Key map").font(.headline)
+                Text("Controls").font(.headline)
                 Spacer()
                 Button("Close") { session.showHotkeyMap = false }
                     .buttonStyle(ConsoleChipStyle(selected: false))
@@ -48,7 +49,7 @@ struct HotkeyMapView: View {
                     }
                     ForEach(session.activeHotkeys) { binding in
                         HStack {
-                            Text(binding.chord.label).font(.body.monospaced().weight(.semibold)).frame(width: 90, alignment: .leading)
+                            Text(binding.inputLabel).font(.body.monospaced().weight(.semibold)).frame(minWidth: 90, alignment: .leading)
                             Text(binding.mode.rawValue).font(.caption).foregroundStyle(ConsoleTheme.secondary).frame(width: 54, alignment: .leading)
                             Text(binding.summary).font(.caption)
                             Spacer()
@@ -69,6 +70,7 @@ struct HotkeyMapView: View {
             groupID = session.show.groups.first?.id ?? ""
             cueID = session.show.cues.first?.id ?? ""
             effectID = session.show.cues.flatMap(\.effects).first?.id ?? ""
+            presetID = session.show.presets.first?.id ?? ""
         }
     }
 
@@ -109,6 +111,14 @@ struct HotkeyMapView: View {
             }
         case .blackout, .grandMaster:
             EmptyView()
+        case .preset:
+            Picker("Preset", selection: $presetID) {
+                ForEach(session.show.presets, id: \.id) { Text($0.name).tag($0.id) }
+            }
+        case .fader:
+            Picker("Fader", selection: $playbackID) {
+                ForEach(session.show.playbacks, id: \.id) { Text($0.name).tag($0.id) }
+            }
         }
     }
 
@@ -137,6 +147,7 @@ struct HotkeyMapView: View {
             cueID: cueID.isEmpty ? nil : cueID,
             groupID: groupID.isEmpty ? nil : groupID,
             effectID: effectID.isEmpty ? nil : effectID,
+            presetID: action == .preset ? presetID : nil,
             level: action == .grandMaster ? 0 : nil
         ))
     }

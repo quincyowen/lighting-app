@@ -62,6 +62,7 @@ struct LiveView: View {
                 ForEach(session.show.groups) { group in
                     Button(group.name) { session.selectGroup(group.id) }
                         .buttonStyle(ConsoleChipStyle(selected: false))
+                        .assignControl(HotkeyLearn(action: .selectGroup, groupID: group.id))
                 }
             }
             Spacer()
@@ -122,6 +123,7 @@ struct LiveView: View {
         )
         .foregroundStyle(active ? Color.black : ConsoleTheme.text)
         .gesture(press(playback.id))
+        .assignControl(HotkeyLearn(action: .go, playbackID: playback.id))
         .accessibilityLabel(playback.name)
         .accessibilityIdentifier("playback-\(playback.id)")
         .accessibilityAddTraits(.isButton)
@@ -199,6 +201,7 @@ struct LiveView: View {
                         value: faderBinding(playback.id),
                         tint: ConsoleTheme.playback(playback.id, order: session.playbackOrder)
                     )
+                    .assignControl(HotkeyLearn(action: .fader, playbackID: playback.id, level: 1))
                 }
                 VerticalFader(
                     title: "Master",
@@ -208,6 +211,7 @@ struct LiveView: View {
                     ),
                     tint: ConsoleTheme.text
                 )
+                .assignControl(HotkeyLearn(action: .grandMaster, level: 0))
                 Button {
                     session.toggleBlackout()
                 } label: {
@@ -219,6 +223,7 @@ struct LiveView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+                .assignControl(HotkeyLearn(action: .blackout, mode: .toggle))
                 .accessibilityIdentifier(AX.blackout)
             }
             .padding(16)

@@ -268,6 +268,7 @@ struct GroupList: View {
                         Circle().fill(Color(hex: group.color)).frame(width: 10, height: 10)
                         TextField("Name", text: nameBinding(group.id))
                         Button("Select") { session.selectGroup(group.id) }
+                            .assignControl(HotkeyLearn(action: .selectGroup, groupID: group.id))
                         Button("Delete") { session.deleteGroup(group.id) }
                     }
                     .buttonStyle(ConsoleChipStyle(selected: false))
@@ -410,6 +411,7 @@ struct PresetList: View {
                     Button("Delete") { session.deletePreset(preset.id) }
                 }
                 .buttonStyle(ConsoleChipStyle(selected: false))
+                .assignControl(HotkeyLearn(action: .preset, presetID: preset.id))
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.03)))
                 CueEffectEditor(effects: preset.effects) { body in
@@ -713,6 +715,7 @@ struct CueEditor: View {
                             .background(RoundedRectangle(cornerRadius: 6).fill(session.selectedPlaybackID == playback.id ? ConsoleTheme.raised : Color.clear))
                         }
                         .buttonStyle(.plain)
+                        .assignControl(HotkeyLearn(action: .go, playbackID: playback.id))
                     }
                 }
             }
@@ -756,6 +759,7 @@ struct CueEditor: View {
                                 .background(RoundedRectangle(cornerRadius: 6).fill(session.selectedCueID == cueID ? ConsoleTheme.raised : Color.clear))
                             }
                             .buttonStyle(.plain)
+                            .assignControl(HotkeyLearn(action: .cue, playbackID: playback.id, cueID: cueID))
                         }
                     }
                 }
@@ -853,7 +857,7 @@ struct CueEditor: View {
                 session.learn(action: .go, playback: session.selectedPlaybackID)
             }
             .buttonStyle(ConsoleChipStyle(selected: false))
-            LinkEditor(links: cue.links) { links in
+            LinkEditor(links: cue.links, ownerCueID: cue.id) { links in
                 session.updateCue(cue.id) { $0.links = links }
             }
             CueEffectEditor(effects: cue.effects, previewingID: session.previewingEffectID, onPreview: { session.toggleSpatialPreview($0) }) { body in
@@ -1090,6 +1094,7 @@ struct OutputPane: View {
 struct LinkEditor: View {
     @EnvironmentObject private var session: ShowSession
     var links: [LinkedAction]
+    var ownerCueID: String? = nil
     var onChange: ([LinkedAction]) -> Void
 
     var body: some View {
@@ -1126,6 +1131,11 @@ struct LinkEditor: View {
                         }
                         Button("Remove") { onChange(links.filter { $0.id != link.id }) }
                             .buttonStyle(ConsoleChipStyle(selected: false))
+                        if let ownerCueID {
+                            Text("Macro")
+                                .font(.caption2)
+                                .assignControl(HotkeyLearn(action: .macro, cueID: ownerCueID))
+                        }
                     }
                     HStack {
                         if let playbackID = link.playbackID, !playbackID.isEmpty {

@@ -30,6 +30,8 @@ final class ShowSession: ObservableObject {
     @Published var selectedCueID: String?
     @Published var previewingEffectID: String?
     @Published var showHotkeyMap = false
+    @Published var showAssignControl = false
+    @Published var assignRequest: HotkeyLearn?
     @Published var hotkeyLearnText: String?
     @Published var globalHotkeyDefaults: [HotkeyBinding] = []
     @Published var status = "Loopback"
@@ -140,7 +142,14 @@ final class ShowSession: ObservableObject {
         guard services else { return }
         midi.onEvent = { [weak self] channel, note, velocity, noteOn in
             Task { @MainActor in
-                self?.host.handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: noteOn)
+                guard let result = self?.host.handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: noteOn) else { return }
+                self?.acceptControl(result)
+            }
+        }
+        midi.onControl = { [weak self] channel, controller, value in
+            Task { @MainActor in
+                guard let result = self?.host.handleMIDIControl(channel: channel, controller: controller, value: value) else { return }
+                self?.acceptControl(result)
             }
         }
         midi.onSourcesChanged = { [weak self] count in
@@ -149,7 +158,10 @@ final class ShowSession: ObservableObject {
         midi.start()
         midiSources = midi.sourceCount
         osc.onPacket = { [weak self] data in
-            Task { @MainActor in self?.host.handleOSC(data) }
+            Task { @MainActor in
+                guard let result = self?.host.handleOSC(data) else { return }
+                self?.acceptControl(result)
+            }
         }
         osc.onState = { [weak self] text in
             Task { @MainActor in self?.oscStatus = text }
@@ -205,25 +217,18 @@ final class ShowSession: ObservableObject {
 
     private func takeHotkey(_ event: NSEvent, global: Bool) -> Bool {
         if event.isARepeat { return false }
+        let listening = mode == .live || showAssignControl
         if global {
             guard show.globalHotkeys else { return false }
-            if NSApp.isActive && (mode != .live || Self.isTyping) { return false }
+            if NSApp.isActive && (!listening || Self.isTyping) { return false }
         } else {
-            guard mode == .live, NSApp.isActive, !Self.isTyping else { return false }
+            guard listening, NSApp.isActive, !Self.isTyping else { return false }
         }
         guard let chord = HotkeyChord(event: event) else { return false }
         let down = event.type == .keyDown
         do {
             let result = try host.handleHotkey(chord, down: down)
-            if result.learned {
-                show.hotkeys = result.bindings
-                hotkeyLearnText = nil
-                markDirty()
-                status = "Saved \(chord.label)"
-            }
-            for command in result.commands {
-                if case .selectGroup(let id) = command { selectGroup(id) }
-            }
+            acceptControl(result, announced: chord.label)
             return result.learned || result.learning || !result.commands.isEmpty
         } catch {
             status = "\(error)"
@@ -984,6 +989,56 @@ final class ShowSession: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         perform { try $0.goCue(named: trimmed) }
+    }
+
+    func bindings(for request: HotkeyLearn) -> [HotkeyBinding] {
+        activeHotkeys.filter { $0.sameTarget(as: request) }
+    }
+
+    func beginAssign(_ request: HotkeyLearn) {
+        guard canEditHotkeys else {
+            status = "Controls are locked."
+            return
+        }
+        if show.hotkeys.isEmpty {
+            show.hotkeys = activeHotkeys
+            host.setHotkeys(show.hotkeys, locked: show.hotkeysLocked)
+        }
+        assignRequest = request
+        showAssignControl = true
+        host.learnHotkey(request)
+        hotkeyLearnText = "Press a key, MIDI note or CC, OSC address, or Stream Deck button"
+    }
+
+    func cancelAssign() {
+        host.cancelHotkeyLearn()
+        hotkeyLearnText = nil
+        showAssignControl = false
+        assignRequest = nil
+    }
+
+    func clearAssignedControls() {
+        guard canEditHotkeys, let request = assignRequest else { return }
+        show.hotkeys = host.clearControls(request)
+        assignRequest = nil
+        showAssignControl = false
+        hotkeyLearnText = nil
+        markDirty()
+        status = "Cleared controls"
+    }
+
+    func acceptControl(_ result: Engine.HotkeyEventResult, announced: String? = nil) {
+        if result.learned {
+            show.hotkeys = result.bindings
+            hotkeyLearnText = nil
+            showAssignControl = false
+            assignRequest = nil
+            markDirty()
+            status = "Saved \(announced ?? "control")"
+        }
+        for command in result.commands {
+            if case .selectGroup(let id) = command { selectGroup(id) }
+        }
     }
 
     func learnHotkey(_ request: HotkeyLearn) {

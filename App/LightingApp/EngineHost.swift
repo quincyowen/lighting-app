@@ -137,12 +137,20 @@ final class EngineHost {
         queue.sync { engine.triggers.cancelLearn() }
     }
 
-    func handleMIDI(channel: Int, note: Int, velocity: Int, noteOn: Bool) {
+    func handleMIDI(channel: Int, note: Int, velocity: Int, noteOn: Bool) -> Engine.HotkeyEventResult? {
         queue.sync { try? engine.handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: noteOn) }
     }
 
-    func handleOSC(_ data: Data) {
+    func handleMIDIControl(channel: Int, controller: Int, value: Int) -> Engine.HotkeyEventResult? {
+        queue.sync { try? engine.handleMIDIControl(channel: channel, controller: controller, value: value) }
+    }
+
+    func handleOSC(_ data: Data) -> Engine.HotkeyEventResult? {
         queue.sync { try? engine.handleOSC(data) }
+    }
+
+    func clearControls(_ request: HotkeyLearn) -> [HotkeyBinding] {
+        queue.sync { engine.clearControls(request) }
     }
 
     func advance(by seconds: Double) {

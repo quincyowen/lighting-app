@@ -20,6 +20,7 @@ public enum TriggerCommand: Equatable {
     case effect(String, Bool)
     /// Run the linked actions stored on a cue.
     case macro(String)
+    case preset(String)
 }
 
 public struct MIDIEvent: Equatable {

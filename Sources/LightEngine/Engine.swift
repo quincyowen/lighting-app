@@ -129,7 +129,7 @@ public final class Engine {
 
     /// Learn mode stores the chord and does not fire it. A locked map still fires keys.
     public func handleHotkey(_ chord: HotkeyChord, down: Bool) throws -> HotkeyEventResult {
-        if hotkeys.capture(chord, down: down) {
+        if hotkeys.capture(.key(chord), down: down) {
             return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
         }
         let commands = hotkeys.commands(for: chord, down: down)
@@ -152,6 +152,33 @@ public final class Engine {
     public func runCueLinks(_ cueID: String) throws {
         guard index.cues[cueID] != nil else { throw LightError("Unknown cue \(cueID)") }
         fireCueLinks(cueID, when: .activate, chain: [])
+        render()
+    }
+
+    public func recallPreset(_ id: String) throws {
+        guard let preset = show.presets.first(where: { $0.id == id }) else {
+            throw LightError("Unknown preset \(id)")
+        }
+        let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
+        func write(fixture: String, attribute: String, value: Double) {
+            let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+            guard index.slots[key] != nil else { return }
+            programmerValues[key] = clamp01(value)
+        }
+        for (groupID, attributes) in preset.groupValues {
+            guard let group = lookup[groupID] else { continue }
+            for member in GroupMath.orderedMembers(group, groups: lookup) {
+                for (attribute, cell) in attributes where !cell.release {
+                    write(fixture: member, attribute: attribute, value: cell.value)
+                }
+            }
+        }
+        for (fixtureID, attributes) in preset.fixtureValues {
+            for (attribute, cell) in attributes where !cell.release {
+                write(fixture: fixtureID, attribute: attribute, value: cell.value)
+            }
+        }
+        programmerEnabled = true
         render()
     }
 
@@ -403,22 +430,100 @@ public final class Engine {
 
     // MARK: Triggers
 
-    public func handleMIDI(channel: Int, note: Int, velocity: Int, noteOn: Bool) throws {
+    @discardableResult
+    public func handleMIDI(channel: Int, note: Int, velocity: Int, noteOn: Bool) throws -> HotkeyEventResult {
+        if hotkeys.capture(.midiNote(channel: channel, number: note), down: noteOn) {
+            return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
+        }
+        var commands = hotkeys.commands(matching: .midiNote(channel: channel, number: note), down: noteOn, value: nil)
+        for command in commands { try perform(command) }
         let event = MIDIEvent(channel: channel, note: note, velocity: velocity, noteOn: noteOn)
         for command in triggers.commands(for: event) {
             try perform(command)
+            commands.append(command)
         }
+        return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
+    }
+
+    @discardableResult
+    public func handleMIDIControl(channel: Int, controller: Int, value: Int) throws -> HotkeyEventResult {
+        let down = value > 0
+        if hotkeys.capture(.midiCC(channel: channel, number: controller), down: true) {
+            return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
+        }
+        let scaled = Double(value) / 127
+        let commands = hotkeys.commands(matching: .midiCC(channel: channel, number: controller), down: down, value: scaled)
+        for command in commands { try perform(command) }
+        return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
+    }
+
+    @discardableResult
+    public func handleCompanion(button: String, down: Bool) throws -> HotkeyEventResult {
+        if hotkeys.capture(.companion(button), down: down) {
+            return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
+        }
+        let commands = hotkeys.commands(matching: .companion(button), down: down, value: nil)
+        for command in commands { try perform(command) }
+        return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
+    }
+
+    public func clearControls(_ request: HotkeyLearn) -> [HotkeyBinding] {
+        hotkeys.clear(matching: request)
+        return hotkeys.bindings
     }
 
     public func learnMIDI(_ request: MIDILearn) {
         triggers.learn(request)
     }
 
-    public func handleOSC(_ data: Data) throws {
+    @discardableResult
+    public func handleOSC(_ data: Data) throws -> HotkeyEventResult {
+        var commands: [TriggerCommand] = []
+        var learned = false
         for message in OSC.decode(data) {
+            let address = message.address
+            let down = oscIsDown(message)
+            if hotkeys.learning != nil {
+                let source: ControlSource
+                if let button = companionButton(address) {
+                    source = .companion(button)
+                } else {
+                    source = .osc(address)
+                }
+                if hotkeys.capture(source, down: true) { learned = true }
+                continue
+            }
+            if let button = companionButton(address) {
+                let matched = hotkeys.commands(matching: .companion(button), down: down, value: nil)
+                commands.append(contentsOf: matched)
+                for command in matched { try perform(command) }
+                continue
+            }
+            let matched = hotkeys.commands(matching: .osc(address), down: down, value: nil)
+            commands.append(contentsOf: matched)
+            for command in matched { try perform(command) }
             for command in triggers.commands(for: message) {
                 try perform(command)
+                commands.append(command)
             }
+        }
+        return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: learned, learning: hotkeys.learning != nil)
+    }
+
+    private func companionButton(_ address: String) -> String? {
+        for prefix in ["/companion/", "/streamdeck/"] where address.hasPrefix(prefix) {
+            let button = String(address.dropFirst(prefix.count))
+            return button.isEmpty ? address : button
+        }
+        return nil
+    }
+
+    private func oscIsDown(_ message: OSCMessage) -> Bool {
+        switch message.arguments.first {
+        case .bool(let value): return value
+        case .int(let value): return value != 0
+        case .float(let value): return value >= 0.5
+        default: return true
         }
     }
 
@@ -969,6 +1074,7 @@ public final class Engine {
         case .selectGroup(let id): hotkeyGroupID = id
         case .effect(let id, let on): setEffectRunning(id, on)
         case .macro(let id): try runCueLinks(id)
+        case .preset(let id): try recallPreset(id)
         }
     }
 
