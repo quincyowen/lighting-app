@@ -239,5 +239,5 @@ extension FaderMode: CaseIterable {
 }
 
 extension MIDIAction: CaseIterable {
-    public static var allCases: [MIDIAction] { [.go, .back, .release, .toggle, .flash, .temp, .blackout, .cue] }
+    public static var allCases: [MIDIAction] { [.go, .back, .release, .toggle, .flash, .temp, .blackout, .cue, .page] }
 }

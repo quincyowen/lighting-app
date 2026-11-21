@@ -970,6 +970,8 @@ struct OutputPane: View {
                 Text("Output")
                     .font(.title2.weight(.semibold))
                 Text("Loopback keeps DMX on this Mac. Art-Net and sACN unicast use the target IP. An ENTTEC Storm10 has ten ports: port 1 is Art-Net universe 0 when the offset is -1, and sACN universe 1.")
+                Text("The 2002 show was saved for ENTTEC ESP Net, and the file does not contain an IP address. Before this console can drive the Storm, open the Storm's web page and switch that port from ESP Net to Art-Net or sACN. ESP Net itself is not spoken here yet.")
+                    .foregroundStyle(ConsoleTheme.go)
                     .foregroundStyle(ConsoleTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Picker("Protocol", selection: $draft.outputProtocol) {

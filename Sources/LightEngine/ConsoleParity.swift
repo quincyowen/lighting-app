@@ -82,14 +82,42 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
     public var playbackID: String?
     public var radioGroup: String?
     public var alwaysOneActive: Bool
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var color: String
+    public var hotkey: String?
+    public var section: String?
 
-    public init(id: String, title: String, kind: String = "button", playbackID: String? = nil, radioGroup: String? = nil, alwaysOneActive: Bool = false) {
+    public init(
+        id: String,
+        title: String,
+        kind: String = "button",
+        playbackID: String? = nil,
+        radioGroup: String? = nil,
+        alwaysOneActive: Bool = false,
+        x: Double = 0,
+        y: Double = 0,
+        width: Double = 120,
+        height: Double = 36,
+        color: String = "3a4a68",
+        hotkey: String? = nil,
+        section: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.kind = kind
         self.playbackID = playbackID
         self.radioGroup = radioGroup
         self.alwaysOneActive = alwaysOneActive
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.color = color
+        self.hotkey = hotkey
+        self.section = section
     }
 }
 

@@ -136,18 +136,17 @@ final class ImportTests: XCTestCase {
             return XCTFail("expected a show")
         }
         XCTAssertEqual(show.fixtures.map(\.name), ["Par 1"])
-        XCTAssertEqual(show.fixtures.first?.modeID, "3ch")
+        XCTAssertEqual(show.fixtures.first?.modeID, "mode-0")
+        XCTAssertEqual(show.fixtureTypes.first?.modes.first?.name, "3ch")
         XCTAssertEqual(show.cues.map(\.name), ["Verse"])
-        XCTAssertEqual(show.cues.first?.presets, ["warm"])
+        XCTAssertEqual(show.cues.first?.presets, show.presets.map(\.id))
         XCTAssertEqual(show.presets.first?.fixtureValues["par-1"]?["dimmer"]?.value ?? -1, 0.5, accuracy: 0.001)
         XCTAssertEqual(show.presets.first?.fixtureValues["par-1"]?["red"]?.value ?? -1, 1, accuracy: 0.01)
         XCTAssertEqual(show.presets.first?.fixtureValues["par-1"]?["blue"]?.value ?? 1, 0, accuracy: 0.01)
-        XCTAssertEqual(show.groups.first?.fixtureIDs, ["par-1"])
         XCTAssertEqual(show.midi.first?.channel, 2)
         XCTAssertEqual(show.midi.first?.note, 60)
-        XCTAssertEqual(show.midi.first?.playbackID, "pb-verse")
+        XCTAssertEqual(show.midi.first?.playbackID, show.playbacks.first?.id)
         XCTAssertTrue(report.unmapped.contains("LXSequence"))
-        XCTAssertTrue(report.notes.contains { $0.contains("Matched") })
         XCTAssertFalse(show.cues.first?.fixtureValues.keys.contains("1") == true)
     }
 

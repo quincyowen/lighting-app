@@ -89,6 +89,8 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
     public var midiNumber: Int?
     public var oscAddress: String?
     public var companionButton: String?
+    /// When set, the key only runs while this live page is showing.
+    public var livePage: Int?
 
     public init(
         id: String,
@@ -105,7 +107,8 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         midiChannel: Int? = nil,
         midiNumber: Int? = nil,
         oscAddress: String? = nil,
-        companionButton: String? = nil
+        companionButton: String? = nil,
+        livePage: Int? = nil
     ) {
         self.id = id
         self.chord = chord
@@ -122,6 +125,7 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         self.midiNumber = midiNumber
         self.oscAddress = oscAddress
         self.companionButton = companionButton
+        self.livePage = livePage
     }
 
     public var inputLabel: String {
@@ -187,7 +191,7 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, chord, mode, action, playbackID, cueID, groupID, effectID, presetID, level
-        case input, midiChannel, midiNumber, oscAddress, companionButton
+        case input, midiChannel, midiNumber, oscAddress, companionButton, livePage
     }
 
     public init(from decoder: Decoder) throws {
@@ -207,6 +211,7 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         midiNumber = try c.decodeIfPresent(Int.self, forKey: .midiNumber)
         oscAddress = try c.decodeIfPresent(String.self, forKey: .oscAddress)
         companionButton = try c.decodeIfPresent(String.self, forKey: .companionButton)
+        livePage = try c.decodeIfPresent(Int.self, forKey: .livePage)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -226,6 +231,7 @@ public struct HotkeyBinding: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(midiNumber, forKey: .midiNumber)
         try c.encodeIfPresent(oscAddress, forKey: .oscAddress)
         try c.encodeIfPresent(companionButton, forKey: .companionButton)
+        try c.encodeIfPresent(livePage, forKey: .livePage)
     }
 }
 
@@ -291,15 +297,16 @@ public enum HotkeyMap {
 
     public static func conflicts(in bindings: [HotkeyBinding]) -> [HotkeyConflict] {
         var found: [HotkeyConflict] = []
-        var seen: [HotkeyChord: Int] = [:]
+        var seen: [String: (HotkeyChord, Int)] = [:]
         for binding in bindings where binding.input == .key {
-            seen[binding.chord, default: 0] += 1
+            let key = "\(binding.livePage ?? -1)|\(binding.chord.label)"
+            seen[key] = (binding.chord, (seen[key]?.1 ?? 0) + 1)
             if let reason = reserved.first(where: { $0.0 == binding.chord })?.1 {
                 found.append(.reserved(binding.chord, reason))
             }
         }
-        for (chord, count) in seen where count > 1 {
-            found.append(.duplicate(chord))
+        for (_, pair) in seen where pair.1 > 1 {
+            found.append(.duplicate(pair.0))
         }
         return found
     }
@@ -428,12 +435,16 @@ public struct HotkeyRouter {
         learning = nil
     }
 
-    public mutating func commands(for chord: HotkeyChord, down: Bool) -> [TriggerCommand] {
-        commands(matching: .key(chord), down: down, value: nil)
+    public mutating func commands(for chord: HotkeyChord, down: Bool, page: Int? = nil) -> [TriggerCommand] {
+        commands(matching: .key(chord), down: down, value: nil, page: page)
     }
 
-    public mutating func commands(matching source: ControlSource, down: Bool, value: Double?) -> [TriggerCommand] {
-        bindings.filter { $0.matches(source) }.flatMap { binding in
+    public mutating func commands(matching source: ControlSource, down: Bool, value: Double?, page: Int? = nil) -> [TriggerCommand] {
+        bindings.filter { binding in
+            guard binding.matches(source) else { return false }
+            if let livePage = binding.livePage, livePage != page { return false }
+            return true
+        }.flatMap { binding in
             if let value, binding.input == .midiCC, binding.action == .fader || binding.action == .grandMaster {
                 if binding.action == .fader, let id = binding.playbackID {
                     return [TriggerCommand.fader(id, value)]

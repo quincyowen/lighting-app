@@ -149,7 +149,7 @@ public final class Engine {
         if hotkeys.capture(.key(chord), down: down) {
             return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
         }
-        let commands = hotkeys.commands(for: chord, down: down)
+        let commands = hotkeys.commands(for: chord, down: down, page: currentPage)
         for command in commands {
             try perform(command)
         }
@@ -597,7 +597,7 @@ public final class Engine {
         var commands = hotkeys.commands(matching: .midiNote(channel: channel, number: note), down: noteOn, value: nil)
         for command in commands { try perform(command) }
         let event = MIDIEvent(channel: channel, note: note, velocity: velocity, noteOn: noteOn)
-        for command in triggers.commands(for: event) {
+        for command in triggers.commands(for: event, page: currentPage) {
             try perform(command)
             commands.append(command)
         }
@@ -611,9 +611,21 @@ public final class Engine {
             return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
         }
         let scaled = Double(value) / 127
-        let commands = hotkeys.commands(matching: .midiCC(channel: channel, number: controller), down: down, value: scaled)
+        var commands = hotkeys.commands(matching: .midiCC(channel: channel, number: controller), down: down, value: scaled)
         for command in commands { try perform(command) }
+        for command in triggers.commands(forControlChange: channel, controller: controller, value: value, page: currentPage) {
+            try perform(command)
+            commands.append(command)
+        }
         return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
+    }
+
+    public func handleProgramChange(channel: Int, program: Int) throws {
+        for binding in show.midi where binding.action == .page && binding.channel == channel && binding.note == program {
+            if let page = binding.livePage {
+                try setPage(page)
+            }
+        }
     }
 
     @discardableResult

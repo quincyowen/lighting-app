@@ -6,6 +6,7 @@ import Foundation
 final class MIDIInput {
     var onEvent: ((Int, Int, Int, Bool) -> Void)?
     var onControl: ((Int, Int, Int) -> Void)?
+    var onProgram: ((Int, Int) -> Void)?
     var onSourcesChanged: ((Int) -> Void)?
     private(set) var sourceCount = 0
     private var client = MIDIClientRef()
@@ -76,6 +77,13 @@ final class MIDIInput {
             }
             let kind = status & 0xF0
             let channel = Int(status & 0x0F) + 1
+            if kind == 0xC0 {
+                guard index < bytes.count else { break }
+                let program = Int(bytes[index])
+                index += 1
+                onProgram?(channel, program)
+                continue
+            }
             if kind == 0xB0 {
                 guard index + 1 < bytes.count else { break }
                 let controller = Int(bytes[index])

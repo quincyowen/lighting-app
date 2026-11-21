@@ -836,6 +836,8 @@ public struct Preset: Codable, Equatable {
     public var exclusiveGroup: String?
     /// A live preset sits above cues and under the programmer.
     public var live: Bool
+    /// Folder path in the preset sidebar, such as "Song/Way Maker".
+    public var folder: String?
 
     public init(
         id: String,
@@ -844,7 +846,8 @@ public struct Preset: Codable, Equatable {
         fixtureValues: [String: [String: CueCell]] = [:],
         effects: [CueEffect] = [],
         exclusiveGroup: String? = nil,
-        live: Bool = false
+        live: Bool = false,
+        folder: String? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -853,10 +856,11 @@ public struct Preset: Codable, Equatable {
         self.effects = effects
         self.exclusiveGroup = exclusiveGroup
         self.live = live
+        self.folder = folder
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, groupValues, fixtureValues, effects, exclusiveGroup, live
+        case id, name, groupValues, fixtureValues, effects, exclusiveGroup, live, folder
     }
 
     public init(from decoder: Decoder) throws {
@@ -868,6 +872,7 @@ public struct Preset: Codable, Equatable {
         effects = try c.decodeIfPresent([CueEffect].self, forKey: .effects) ?? []
         exclusiveGroup = try c.decodeIfPresent(String.self, forKey: .exclusiveGroup)
         live = try c.decodeIfPresent(Bool.self, forKey: .live) ?? false
+        folder = try c.decodeIfPresent(String.self, forKey: .folder)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -879,6 +884,7 @@ public struct Preset: Codable, Equatable {
         if !effects.isEmpty { try c.encode(effects, forKey: .effects) }
         try c.encodeIfPresent(exclusiveGroup, forKey: .exclusiveGroup)
         if live { try c.encode(live, forKey: .live) }
+        try c.encodeIfPresent(folder, forKey: .folder)
     }
 }
 
@@ -1428,7 +1434,7 @@ public struct Page: Codable, Equatable {
 }
 
 public enum MIDIAction: String, Codable, Equatable {
-    case go, back, release, toggle, flash, temp, blackout, cue
+    case go, back, release, toggle, flash, temp, blackout, cue, page
 }
 
 public struct MIDIBinding: Codable, Equatable {
@@ -1439,6 +1445,12 @@ public struct MIDIBinding: Codable, Equatable {
     public var playbackID: String?
     public var cueName: String?
     public var velocityIsFader: Bool
+    /// When set, the note only fires while this live page is selected.
+    public var livePage: Int?
+    /// When set, this binding matches a control-change number instead of a note.
+    public var controller: Int?
+    /// CC value that selects this binding. Nil matches any value.
+    public var controllerValue: Int?
 
     public init(
         channel: Int,
@@ -1446,7 +1458,10 @@ public struct MIDIBinding: Codable, Equatable {
         action: MIDIAction,
         playbackID: String? = nil,
         cueName: String? = nil,
-        velocityIsFader: Bool = false
+        velocityIsFader: Bool = false,
+        livePage: Int? = nil,
+        controller: Int? = nil,
+        controllerValue: Int? = nil
     ) {
         self.channel = channel
         self.note = note
@@ -1454,12 +1469,28 @@ public struct MIDIBinding: Codable, Equatable {
         self.playbackID = playbackID
         self.cueName = cueName
         self.velocityIsFader = velocityIsFader
+        self.livePage = livePage
+        self.controller = controller
+        self.controllerValue = controllerValue
     }
 
     private enum CodingKeys: String, CodingKey {
-        case channel, note, action, velocityIsFader
+        case channel, note, action, velocityIsFader, livePage, controller, controllerValue
         case playbackID = "playback"
         case cueName = "cue"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        channel = try c.decode(Int.self, forKey: .channel)
+        note = try c.decode(Int.self, forKey: .note)
+        action = try c.decode(MIDIAction.self, forKey: .action)
+        playbackID = try c.decodeIfPresent(String.self, forKey: .playbackID)
+        cueName = try c.decodeIfPresent(String.self, forKey: .cueName)
+        velocityIsFader = try c.decodeIfPresent(Bool.self, forKey: .velocityIsFader) ?? false
+        livePage = try c.decodeIfPresent(Int.self, forKey: .livePage)
+        controller = try c.decodeIfPresent(Int.self, forKey: .controller)
+        controllerValue = try c.decodeIfPresent(Int.self, forKey: .controllerValue)
     }
 }
 

@@ -204,10 +204,14 @@ enum LightkeyProjectImport {
             let manufacturer = graph.string(profile["manufacturer"])
             let personalities = graph.array(profile["personalities"])
             var modes: [FixtureMode] = []
-            for personality in personalities {
-                let modeName = graph.string(personality["name"]) ?? "Default"
+            for (modeIndex, personality) in personalities.enumerated() {
+                let footprint = graph.int(personality["footprint"])
+                let modeName = graph.string(personality["customName"])
+                    ?? graph.string(personality["name"])
+                    ?? (footprint.map { "Mode \(modeIndex + 1) (\($0) ch)" } ?? "Mode \(modeIndex + 1)")
                 let caps = graph.array(personality["capabilities"])
                 var channels: [ChannelDef] = []
+                var usedAttributes: Set<String> = []
                 let sorted = caps.enumerated().sorted { lhs, rhs in
                     let left = graph.int(lhs.element["channel"]) ?? lhs.offset + 1
                     let right = graph.int(rhs.element["channel"]) ?? rhs.offset + 1
@@ -221,7 +225,7 @@ enum LightkeyProjectImport {
                         expected += 1
                     }
                     let className = graph.className(cap) ?? ""
-                    let label = graph.string(cap["name"]) ?? className
+                    let label = graph.string(cap["customName"]) ?? graph.string(cap["name"]) ?? componentLabel(cap, graph: graph) ?? className
                     let mapped = mapCapability(className: className, name: label)
                     let fine = className.contains("Fine")
                     if fine, var previous = channels.last, !previous.gap {
@@ -230,15 +234,19 @@ enum LightkeyProjectImport {
                         expected += 1
                         continue
                     }
+                    var attribute = mapped.attribute
+                    if !attribute.isEmpty && !usedAttributes.insert(attribute).inserted {
+                        attribute = "\(attribute)-\(channelNumber)"
+                    }
                     channels.append(ChannelDef(
-                        attribute: mapped.attribute,
+                        attribute: attribute,
                         kind: mapped.kind,
                         fadeable: mapped.fadeable,
                         sourceName: label
                     ))
                     expected = channelNumber + 1
                 }
-                modes.append(FixtureMode(id: slug(modeName).isEmpty ? "default" : slug(modeName), name: modeName, channels: channels))
+                modes.append(FixtureMode(id: "mode-\(modeIndex)", name: modeName, channels: channels))
             }
             if modes.isEmpty {
                 modes = [FixtureMode(id: "default", name: "Default", channels: [
@@ -247,67 +255,123 @@ enum LightkeyProjectImport {
                 unmapped.append("profile \(name) had no personalities; a dimmer was assumed")
             }
             let uuid = graph.uuidString(profile["UUID"]) ?? slug(name)
-            var type = FixtureType(id: slug(name).isEmpty ? uuid : slug(name), name: name, manufacturer: manufacturer, modes: modes, model: name)
-            if let hit = FixtureMatch.best(manufacturer: manufacturer, model: name, mode: modes.first?.name, in: library) {
-                type = FixtureType(
-                    id: type.id,
-                    name: name,
-                    manufacturer: hit.type.manufacturer ?? manufacturer,
-                    modes: hit.type.modes,
-                    model: hit.type.model,
-                    wheels: hit.type.wheels,
-                    physical: hit.type.physical
-                )
-                notes.append("Matched \(name) to \(hit.type.manufacturer ?? "unknown") \(hit.type.model ?? hit.type.name) mode \(hit.modeID).")
-            }
+            let type = FixtureType(id: slug(name).isEmpty ? uuid : slug(name), name: name, manufacturer: manufacturer, modes: modes, model: name)
             profiles[uuid] = type
         }
 
-        var fixtureTypes = Array(profiles.values)
+        _ = library
+        let assembled = try assemble(graph: graph, top: top, profiles: profiles, notes: &notes, unmapped: &unmapped)
+        if !unmapped.isEmpty { notes.append("Some Lightkey data was left out. Movement paths and native effects are kept as names, not played back yet.") }
+        notes.append("Button colors are not stored in this Lightkey file, so the live board tints each button from its frame.")
+        if assembled.usesESP {
+            notes.append("This show was saved for ENTTEC ESP Net. Switch the Storm to Art-Net or sACN in its web page before sending DMX. The project file has no IP address.")
+        }
+        return (assembled.show, ImportReport(notes: notes, unmapped: Array(Set(unmapped)).sorted()))
+    }
+
+    private struct Assembled {
+        var show: Show
+        var usesESP: Bool
+    }
+
+    private static func assemble(graph: ArchiveGraph, top: [String: Any], profiles: [String: FixtureType], notes: inout [String], unmapped: inout [String]) throws -> Assembled {
+        let fixtureTypes = Array(profiles.values)
+        var universeOf: [String: Int] = [:]
+        var universeOutputs: [UniverseOutput] = []
+        var usesESP = false
+        for universe in graph.array(top["universes"]) {
+            let index = graph.int(universe["index"]) ?? (universeOutputs.count + 1)
+            for fixture in graph.array(universe["fixtures"]) {
+                if let id = graph.uuidString(fixture["UUID"]) { universeOf[id] = index }
+            }
+            let priority = graph.int(universe["priority"]) ?? 100
+            universeOutputs.append(UniverseOutput(universe: index, sacnPriority: min(200, max(0, priority))))
+            let device = (graph.string(universe["lastKnownDeviceName"]) ?? "").lowercased()
+            if device.contains("esp") { usesESP = true }
+        }
+
+        var positions: [String: (Double, Double)] = [:]
+        for item in graph.instances(of: "LXFixtureStageItem") {
+            guard let fixture = graph.object(item["fixture"]), let uuid = graph.uuidString(fixture["UUID"]) else { continue }
+            if let point = ArchiveGraph.point(graph.text(item["center"])) {
+                positions[uuid] = point
+            }
+        }
+        let storage = graph.object(top["fixtureStorageStage"])
+        var stored: Set<String> = []
+        for item in graph.array(storage?["items"]) where graph.className(item) == "LXFixtureStageItem" {
+            if let fixture = graph.object(item["fixture"]), let uuid = graph.uuidString(fixture["UUID"]) {
+                stored.insert(uuid)
+            }
+        }
+
         var fixtures: [Fixture] = []
         var fixtureUUID: [String: String] = [:]
         for raw in graph.instances(of: "LXDMXFixture") {
             let profileID = graph.uuidString(raw["fixtureProfileUUID"]) ?? ""
             let type = profiles[profileID] ?? fixtureTypes.first
-            guard let type else { continue }
-            let mode = type.modes[min(graph.int(raw["personalityIndex"]) ?? 0, type.modes.count - 1)]
-            let id = slug(graph.string(raw["shortName"]) ?? "fixture")
-            let unique = uniqueID(id, taken: Set(fixtures.map(\.id)))
-            let address = max(1, graph.int(raw["address"]) ?? 1)
-            let universe = max(1, graph.int(raw["universeIndex"]) ?? graph.int(raw["universe"]) ?? 1)
-            fixtures.append(Fixture(id: unique, name: graph.string(raw["shortName"]) ?? unique, typeID: type.id, modeID: mode.id, universe: universe, address: address))
-            if let uuid = graph.uuidString(raw["UUID"]) { fixtureUUID[uuid] = unique }
+            guard let type, !type.modes.isEmpty else { continue }
+            let modeIndex = min(max(0, graph.int(raw["personalityIndex"]) ?? 0), type.modes.count - 1)
+            let mode = type.modes[modeIndex]
+            let shortName = graph.string(raw["shortName"]) ?? "fixture"
+            let unique = uniqueID(slug(shortName).isEmpty ? "fixture" : slug(shortName), taken: Set(fixtures.map(\.id)))
+            let address = (graph.int(raw["address"]) ?? 0) + 1
+            let uuid = graph.uuidString(raw["UUID"]) ?? unique
+            let universe = universeOf[uuid] ?? max(1, graph.int(raw["universe"]) ?? 1)
+            let point = positions[uuid]
+            let house = shortName.uppercased().hasPrefix("P") && shortName.dropFirst().first?.isNumber == true
+            fixtures.append(Fixture(
+                id: unique,
+                name: shortName,
+                typeID: type.id,
+                modeID: mode.id,
+                universe: universe,
+                address: min(512, max(1, address)),
+                stageX: nil,
+                stageY: nil,
+                layerID: stored.contains(uuid) ? "storage" : (house ? "house" : "stage"),
+                xMM: point?.0,
+                yMM: point?.1,
+                ignoreGrandMaster: graph.bool(raw["ignoresMasterIntensity"]) ?? false
+            ))
+            fixtureUUID[uuid] = unique
         }
         if fixtureTypes.isEmpty && fixtures.isEmpty {
             unmapped.append("no fixtures were found")
         }
 
+        var folders: [String: String] = [:]
+        if let root = graph.object(top["rootPresetGroup"]) {
+            walkPresets(root, path: [], graph: graph, into: &folders)
+        }
         var presets: [Preset] = []
+        var presetByUUID: [String: String] = [:]
         for raw in graph.instances(of: "LXPreset") {
             let name = graph.string(raw["name"]) ?? "Preset"
+            let uuid = graph.uuidString(raw["UUID"]) ?? "preset-\(presets.count + 1)"
+            let id = uniqueID(uuid.lowercased(), taken: Set(presets.map(\.id)))
             var values: [String: [String: CueCell]] = [:]
             if let bytes = graph.data(raw["fpStore"]), let inner = try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as? [String: Any] {
                 values = presetValues(inner, fixtures: fixtureUUID)
-                if inner["effects"] != nil || inner["nativeEffects"] != nil {
-                    unmapped.append("native effects in preset \(name)")
-                }
-            } else if raw["fpStore"] != nil {
-                unmapped.append("preset \(name) fpStore")
             }
-            presets.append(Preset(id: slug(name).isEmpty ? "preset-\(presets.count + 1)" : slug(name), name: name, fixtureValues: values))
+            presets.append(Preset(id: id, name: name, fixtureValues: values, folder: folders[uuid]))
+            presetByUUID[uuid] = id
         }
 
         var groups: [Group] = []
-        for raw in graph.instances(of: "LXPresetGroup") {
-            let name = graph.string(raw["name"]) ?? "Group"
-            var members: Set<String> = []
-            for child in graph.array(raw["childNodes"]) {
-                guard let bytes = graph.data(child["fpStore"]),
-                      let inner = try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as? [String: Any] else { continue }
-                members.formUnion(presetValues(inner, fixtures: fixtureUUID).keys)
+        var groupNumber = 1
+        for raw in graph.instances(of: "LXCanvasItemGroup") {
+            var members: [String] = []
+            for item in graph.array(raw["members"]) {
+                guard let fixture = graph.object(item["fixture"]),
+                      let uuid = graph.uuidString(fixture["UUID"]),
+                      let id = fixtureUUID[uuid] else { continue }
+                if !members.contains(id) { members.append(id) }
             }
             if members.isEmpty { continue }
-            groups.append(Group(id: slug(name).isEmpty ? "group-\(groups.count + 1)" : slug(name), name: name, fixtureIDs: members.sorted()))
+            let name = graph.string(raw["name"]) ?? "Plot \(groupNumber)"
+            groupNumber += 1
+            groups.append(Group(id: uniqueID(slug(name).isEmpty ? "plot" : slug(name), taken: Set(groups.map(\.id))), name: name, fixtureIDs: members))
         }
 
         var cues: [Cue] = []
@@ -315,14 +379,20 @@ enum LightkeyProjectImport {
         var playbackForCue: [String: String] = [:]
         for raw in graph.instances(of: "LXCue") {
             let name = graph.string(raw["name"]) ?? "Cue"
-            let id = uniqueID(slug(name).isEmpty ? "cue" : slug(name), taken: Set(cues.map(\.id)))
-            let presetIDs = graph.array(raw["presets"]).compactMap { graph.string($0["name"]) }.map { slug($0) }
+            let uuid = graph.uuidString(raw["UUID"]) ?? "cue-\(cues.count + 1)"
+            let id = uniqueID(uuid.lowercased(), taken: Set(cues.map(\.id)))
+            let presetIDs = graph.array(raw["presets"]).compactMap { preset -> String? in
+                if let uuid = graph.uuidString(preset["UUID"]), let id = presetByUUID[uuid] { return id }
+                let name = graph.string(preset["name"]) ?? ""
+                return presets.first { $0.name == name }?.id
+            }
+            let fade = graph.double(raw["fadeDuration"]) ?? graph.double(raw["fadeInDuration"]) ?? 0
             cues.append(Cue(
                 id: id,
                 name: name,
-                fadeIn: graph.double(raw["fadeInDuration"]) ?? 0,
-                fadeOut: graph.double(raw["fadeOutDuration"]) ?? 0,
-                presets: presetIDs.filter { presetID in presets.contains { $0.id == presetID } }
+                fadeIn: fade,
+                fadeOut: graph.double(raw["fadeOutDuration"]) ?? fade,
+                presets: presetIDs
             ))
             let playbackID = "pb-\(id)"
             playbacks.append(Playback(
@@ -334,43 +404,230 @@ enum LightkeyProjectImport {
                 activateAtStartup: graph.bool(raw["activateAtStartup"]) ?? false,
                 button: .toggle
             ))
-            if let uuid = graph.uuidString(raw["UUID"]) { playbackForCue[uuid] = playbackID }
+            playbackForCue[uuid] = playbackID
+        }
+
+        var cuePage: [String: Int] = [:]
+        var pages: [Page] = []
+        let panels = graph.array(top["livePanels"])
+        var pageByUUID: [String: Int] = [:]
+        var panelFrames: [String: [LiveFrame]] = [:]
+        var panelPlaybacks: [String: [String]] = [:]
+        for panel in panels {
+            let uuid = graph.uuidString(panel["UUID"]) ?? "page-\(pages.count)"
+            let frames = liveFrames(panel, graph: graph, playbackForCue: playbackForCue, cuePage: &cuePage, pageID: pages.count)
+            panelFrames[uuid] = frames
+            panelPlaybacks[uuid] = frames.compactMap(\.playbackID)
+            pageByUUID[uuid] = pages.count
+            pages.append(Page(id: pages.count, name: graph.string(panel["name"]) ?? "Page \(pages.count + 1)", playbackIDs: [], frames: []))
+        }
+        var programPages: [Int: String] = [:]
+        for binding in graph.instances(of: "LXBinding") {
+            guard let trigger = graph.object(binding["trigger"]), graph.className(trigger) == "LXMIDITrigger" else { continue }
+            guard (graph.int(trigger["commandType"]) ?? 0) == 207 else { continue }
+            guard let action = graph.object(binding["action"]) else { continue }
+            let params = graph.dictionary(action["params"])
+            guard graph.string(params["type"]) == "SelectLivePage" else { continue }
+            let program = graph.int(trigger["programNumber"]) ?? graph.int(trigger["note"]) ?? 0
+            if let pageUUID = graph.uuidString(params["livePageUUID"]) {
+                programPages[program] = pageUUID
+            }
+        }
+        if !programPages.isEmpty {
+            var ordered: [Page] = []
+            var used: Set<String> = []
+            for program in programPages.keys.sorted() {
+                guard let uuid = programPages[program], let old = pageByUUID[uuid] else { continue }
+                let source = pages[old]
+                ordered.append(Page(id: program, name: source.name, playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? [], fade: source.fade))
+                used.insert(uuid)
+                pageByUUID[uuid] = program
+            }
+            var next = (programPages.keys.max() ?? -1) + 1
+            for panel in panels {
+                let uuid = graph.uuidString(panel["UUID"]) ?? ""
+                if used.contains(uuid) { continue }
+                ordered.append(Page(id: next, name: graph.string(panel["name"]) ?? "Page", playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? []))
+                pageByUUID[uuid] = next
+                next += 1
+            }
+            pages = ordered
+            cuePage = [:]
+            for page in pages {
+                for frame in page.frames {
+                    if let playback = frame.playbackID { cuePage[playback] = page.id }
+                }
+            }
+        } else {
+            pages = pages.enumerated().map { index, page in
+                let uuid = panels.indices.contains(index) ? (graph.uuidString(panels[index]["UUID"]) ?? "") : ""
+                return Page(id: page.id, name: page.name, playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? [])
+            }
+        }
+
+        for item in graph.instances(of: "LXCpanCuelist") {
+            let name = graph.string(item["name"]) ?? "Cue list"
+            var ids: [String] = []
+            collectCues(graph.object(item["rootCueGroup"]), graph: graph, into: &ids, playbackForCue: playbackForCue)
+            if ids.isEmpty { continue }
+            let id = uniqueID("list-\(slug(name))", taken: Set(playbacks.map(\.id)))
+            playbacks.append(Playback(id: id, name: name, priority: 1, cueIDs: ids, moveInBlack: false))
         }
 
         var midi: [MIDIBinding] = []
+        var hotkeys: [HotkeyBinding] = []
         for raw in graph.instances(of: "LXBinding") {
-            guard let trigger = graph.object(raw["trigger"]), graph.className(trigger) == "LXMIDITrigger" else { continue }
             guard let action = graph.object(raw["action"]) else { continue }
             let params = graph.dictionary(action["params"])
+            let kind = graph.string(params["type"]) ?? ""
             let cueUUID = graph.uuidString(params["cueUUID"]) ?? ""
-            let note = graph.int(trigger["note"]) ?? 0
-            let channel = (graph.int(trigger["channel"]) ?? 0) + 1
-            let behavior = graph.int(params["activationBehavior"]) ?? 0
-            let verb: MIDIAction
-            switch behavior {
-            case 1: verb = .flash
-            case 2: verb = .go
-            case 3: verb = .release
-            default: verb = .toggle
-            }
             let playbackID = playbackForCue[cueUUID]
-            if playbackID == nil { unmapped.append("MIDI note \(note) cue \(cueUUID)") }
-            midi.append(MIDIBinding(channel: min(16, max(1, channel)), note: min(127, max(0, note)), action: verb, playbackID: playbackID))
+            let behavior = graph.int(params["activationBehavior"]) ?? 1
+            let verb = midiVerb(kind: kind, behavior: behavior)
+            if let trigger = graph.object(raw["trigger"]), graph.className(trigger) == "LXMIDITrigger" {
+                let channel = min(16, max(1, (graph.int(trigger["channel"]) ?? 0) + 1))
+                let command = graph.int(trigger["commandType"]) ?? 159
+                let page = playbackID.flatMap { cuePage[$0] }
+                if command == 207 {
+                    let program = graph.int(trigger["programNumber"]) ?? 0
+                    if let pageUUID = graph.uuidString(params["livePageUUID"]), let livePage = pageByUUID[pageUUID] {
+                        midi.append(MIDIBinding(channel: channel, note: program, action: .page, livePage: livePage))
+                    }
+                } else if command == 191 {
+                    let controller = graph.int(trigger["controllerNumber"]) ?? 0
+                    let value = graph.int(trigger["controllerValue"]) ?? 0
+                    let list = playbacks.first { $0.id.hasPrefix("list-") }?.id
+                    midi.append(MIDIBinding(channel: channel, note: value, action: transportVerb(kind), playbackID: list, controller: controller, controllerValue: value))
+                } else {
+                    let note = min(127, max(0, graph.int(trigger["note"]) ?? 0))
+                    midi.append(MIDIBinding(channel: channel, note: note, action: verb, playbackID: playbackID, livePage: page))
+                }
+            } else if let trigger = graph.object(raw["trigger"]), graph.className(trigger) == "LXKeyTrigger", let playbackID {
+                let shortcut = graph.object(trigger["shortcut"]) ?? trigger
+                let key = (graph.string(shortcut["charactersIgnoringModifiers"]) ?? graph.string(shortcut["characters"]) ?? "").lowercased()
+                guard key.count == 1 || key == " " else { continue }
+                let letter = key == " " ? "space" : key
+                hotkeys.append(HotkeyBinding(
+                    id: "lk-\(playbackID)-\(letter)",
+                    chord: HotkeyChord(key: letter),
+                    mode: behavior == 0 ? .hold : .toggle,
+                    action: behavior == 0 ? .flash : .toggle,
+                    playbackID: playbackID,
+                    livePage: cuePage[playbackID]
+                ))
+            }
         }
 
         let show = Show(
             name: "Imported Lightkey show",
-            fixtureTypes: fixtureTypes,
+            fixtureTypes: fixtureTypes.isEmpty ? [FixtureType(id: "dimmer", name: "Dimmer", modes: [FixtureMode(id: "default", name: "Default", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)])])] : fixtureTypes,
             fixtures: fixtures,
             groups: groups,
             presets: presets,
             cues: cues.isEmpty ? [Cue(id: "empty", name: "Empty")] : cues,
-            playbacks: playbacks.isEmpty ? [Playback(id: "empty", priority: 1, cueIDs: ["empty"], moveInBlack: false)] : playbacks,
-            pages: [Page(id: 1, name: "Live", playbackIDs: playbacks.map(\.id))],
-            midi: midi
+            playbacks: playbacks.isEmpty ? [Playback(id: "empty", priority: 1, cueIDs: cues.isEmpty ? ["empty"] : [cues[0].id], moveInBlack: false)] : playbacks,
+            pages: pages.isEmpty ? [Page(id: 1, name: "Live", playbackIDs: playbacks.map(\.id))] : pages,
+            midi: midi,
+            hotkeys: hotkeys,
+            universeOutputs: universeOutputs
         )
-        if !unmapped.isEmpty { notes.append("Some Lightkey data was left out.") }
-        return (show, ImportReport(notes: notes, unmapped: unmapped))
+        return Assembled(show: show, usesESP: usesESP)
+    }
+
+    private static func walkPresets(_ node: [String: Any], path: [String], graph: ArchiveGraph, into folders: inout [String: String]) {
+        let className = graph.className(node) ?? ""
+        let name = graph.string(node["name"]) ?? ""
+        if className == "LXPreset", let uuid = graph.uuidString(node["UUID"]) {
+            folders[uuid] = path.joined(separator: " / ")
+        }
+        let next = (className == "LXRootPresetGroup" || className == "LXPreset") ? path : path + (name.isEmpty ? [] : [name])
+        for child in graph.array(node["childNodes"]) {
+            walkPresets(child, path: next, graph: graph, into: &folders)
+        }
+    }
+
+    private static func liveFrames(_ panel: [String: Any], graph: ArchiveGraph, playbackForCue: [String: String], cuePage: inout [String: Int], pageID: Int) -> [LiveFrame] {
+        let items = graph.array(panel["items"])
+        var frames: [(x: Double, y: Double, w: Double, h: Double, name: String)] = []
+        for item in items where graph.className(item) == "LXCpanFrame" {
+            let rect = ArchiveGraph.rect(graph.text(item["rect"])) ?? (0, 0, 200, 80)
+            frames.append((rect.0, rect.1, rect.2, rect.3, graph.string(item["name"]) ?? "Frame"))
+        }
+        var result: [LiveFrame] = []
+        for item in items where graph.className(item) == "LXCpanButton" {
+            let rect = ArchiveGraph.rect(graph.text(item["rect"])) ?? (0, 0, 120, 36)
+            let cue = graph.object(item["cue"])
+            let cueUUID = graph.uuidString(cue?["UUID"]) ?? ""
+            let playback = playbackForCue[cueUUID]
+            let title = graph.string(cue?["name"]) ?? "Button"
+            let section = frames.first { rect.0 >= $0.x && rect.1 >= $0.y && rect.0 <= $0.x + $0.w && rect.1 <= $0.y + $0.h }?.name
+            let behavior = graph.int(item["behavior"]) ?? 0
+            if let playback { cuePage[playback] = pageID }
+            result.append(LiveFrame(
+                id: "btn-\(cueUUID.isEmpty ? "\(result.count)" : cueUUID.lowercased())",
+                title: title,
+                kind: behavior == 1 ? "flash" : "button",
+                playbackID: playback,
+                x: rect.0,
+                y: rect.1,
+                width: max(36, rect.2),
+                height: max(24, rect.3),
+                color: buttonTint(section: section, title: title),
+                section: section
+            ))
+        }
+        for frame in frames {
+            result.append(LiveFrame(
+                id: "frame-\(slug(frame.name))-\(Int(frame.x))-\(Int(frame.y))",
+                title: frame.name,
+                kind: "frame",
+                x: frame.x,
+                y: frame.y,
+                width: frame.w,
+                height: frame.h,
+                color: "1c2744",
+                section: frame.name
+            ))
+        }
+        return result
+    }
+
+    private static func collectCues(_ node: [String: Any]?, graph: ArchiveGraph, into ids: inout [String], playbackForCue: [String: String]) {
+        guard let node else { return }
+        if graph.className(node) == "LXCueNode", let cue = graph.object(node["cue"]), let uuid = graph.uuidString(cue["UUID"]), let playback = playbackForCue[uuid] {
+            let cueID = String(playback.dropFirst(3))
+            if !ids.contains(cueID) { ids.append(cueID) }
+        }
+        for child in graph.array(node["childNodes"]) {
+            collectCues(child, graph: graph, into: &ids, playbackForCue: playbackForCue)
+        }
+    }
+
+    private static func midiVerb(kind: String, behavior: Int) -> MIDIAction {
+        if kind == "FlashCue" || behavior == 0 { return .flash }
+        if behavior == 2 { return .toggle }
+        return .toggle
+    }
+
+    private static func transportVerb(_ kind: String) -> MIDIAction {
+        switch kind {
+        case "NextCue": return .go
+        case "PreviousCue": return .back
+        case "DeactivateAllCues": return .release
+        case "StartStopCuelist", "PauseResumeCuelist": return .toggle
+        default: return .go
+        }
+    }
+
+    private static func buttonTint(section: String?, title: String) -> String {
+        let name = title.lowercased()
+        if name.contains("blackout") { return "222222" }
+        if name.contains("preach") { return "d6b23a" }
+        if name.contains("haze") { return "6a6a6a" }
+        if name.contains("confetti") { return "c45cff" }
+        let palette = ["2f7d4a", "c4a03a", "1f6f8a", "8d3d3d", "3d4f96", "6b4a8a", "c45a2a", "3f8f78"]
+        let basis = (section ?? title).unicodeScalars.reduce(0) { $0 + Int($1.value) } + title.count
+        return palette[abs(basis) % palette.count]
     }
 
     private static func presetValues(_ inner: [String: Any], fixtures: [String: String]) -> [String: [String: CueCell]] {
@@ -397,13 +654,33 @@ enum LightkeyProjectImport {
         return values
     }
 
+    private static func componentLabel(_ cap: [String: Any], graph: ArchiveGraph) -> String? {
+        for setting in graph.array(cap["settings"]) {
+            let params = graph.dictionary(setting["params"])
+            if let name = graph.string(params["componentName"]) ?? graph.string(params["name"]) { return name }
+        }
+        return nil
+    }
+
     private static func mapCapability(className: String, name: String) -> (attribute: String, kind: AttributeKind, fadeable: Bool) {
+        let lower = name.lowercased()
         if className.contains("Intensity") { return ("dimmer", .intensity, true) }
-        if className.contains("Color") { return (slug(name).isEmpty ? "color" : slug(name), .color, true) }
-        if className.contains("Pan") { return ("pan", .position, true) }
+        if className.contains("ColorComponent") {
+            if lower.contains("red") { return ("red", .color, true) }
+            if lower.contains("green") { return ("green", .color, true) }
+            if lower.contains("blue") { return ("blue", .color, true) }
+            if lower.contains("white") || lower.contains("amber") { return ("white", .color, true) }
+            return ("color", .color, true)
+        }
+        if className.contains("Color") { return ("color", .color, true) }
+        if className.contains("PanTiltSpeed") { return ("speed", .beam, true) }
+        if className.contains("Pan") && !className.contains("Tilt") { return ("pan", .position, true) }
         if className.contains("Tilt") { return ("tilt", .position, true) }
-        if className.contains("Zoom") || className.contains("Shutter") { return (className.contains("Zoom") ? "zoom" : "shutter", .beam, className.contains("Zoom")) }
+        if className.contains("Zoom") { return ("zoom", .beam, true) }
+        if className.contains("Focus") { return ("focus", .beam, true) }
+        if className.contains("Shutter") { return ("shutter", .beam, false) }
         if className.contains("Gobo") { return ("gobo", .gobo, false) }
+        if className.contains("Prism") { return ("prism", .beam, false) }
         return (slug(name).isEmpty ? "control" : slug(name), .control, false)
     }
 
@@ -443,9 +720,12 @@ struct ArchiveGraph {
 
     func string(_ value: Any?) -> String? {
         if let text = value as? String, text != "$null" { return text }
-        if let object = object(value) {
-            if let text = object["NS.string"] as? String { return text }
-            if let text = object["NS.uuidstring"] as? String { return text }
+        if let index = uid(value), let text = object(at: index) as? String, text != "$null" { return text }
+        let record = object(value) ?? (value as? [String: Any])
+        if let text = record?["NS.string"] as? String, text != "$null" { return text }
+        if let text = record?["NS.uuidstring"] as? String { return text }
+        if let nested = record?["NS.string"], let index = uid(nested), let text = object(at: index) as? String, text != "$null" {
+            return text
         }
         return nil
     }
@@ -507,6 +787,44 @@ struct ArchiveGraph {
         if let data = value as? Data { return data }
         if let index = uid(value), let data = object(at: index) as? Data { return data }
         return nil
+    }
+
+    func text(_ value: Any?) -> String? {
+        if let direct = string(value), direct.contains("{") || direct.contains(",") { return direct }
+        if let direct = string(value), !direct.isEmpty, object(value) == nil { return direct }
+        guard let object = object(value) else { return string(value) }
+        for key in ["NS.rectval", "NS.pointval", "NS.sizeval", "NS.string"] {
+            if let nested = string(object[key]) { return nested }
+        }
+        return string(value)
+    }
+
+    static func point(_ text: String?) -> (Double, Double)? {
+        let values = numbers(text)
+        guard values.count >= 2 else { return nil }
+        return (values[0], values[1])
+    }
+
+    static func rect(_ text: String?) -> (Double, Double, Double, Double)? {
+        let values = numbers(text)
+        guard values.count >= 4 else { return nil }
+        return (values[0], values[1], values[2], values[3])
+    }
+
+    private static func numbers(_ text: String?) -> [Double] {
+        guard let text else { return [] }
+        var values: [Double] = []
+        var current = ""
+        for character in text {
+            if character.isNumber || character == "." || character == "-" || character == "+" {
+                current.append(character)
+            } else if !current.isEmpty {
+                if let value = Double(current) { values.append(value) }
+                current = ""
+            }
+        }
+        if let value = Double(current) { values.append(value) }
+        return values
     }
 
     func uid(_ value: Any?) -> Int? {

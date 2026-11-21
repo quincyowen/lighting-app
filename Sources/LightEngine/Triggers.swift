@@ -78,7 +78,7 @@ public final class TriggerRouter {
         learning = nil
     }
 
-    public func commands(for event: MIDIEvent) -> [TriggerCommand] {
+    public func commands(for event: MIDIEvent, page: Int? = nil) -> [TriggerCommand] {
         if event.noteOn, let pending = learning {
             midi.removeAll { $0.channel == event.channel && $0.note == event.note }
             midi.append(MIDIBinding(
@@ -92,7 +92,11 @@ public final class TriggerRouter {
             learning = nil
             return []
         }
-        let matches = midi.filter { $0.channel == event.channel && $0.note == event.note }
+        let matches = midi.filter { binding in
+            guard binding.controller == nil, binding.channel == event.channel, binding.note == event.note else { return false }
+            if let livePage = binding.livePage, livePage != page { return false }
+            return true
+        }
         var commands: [TriggerCommand] = []
         for binding in matches {
             if event.noteOn && binding.velocityIsFader, let playback = binding.playbackID {
@@ -167,6 +171,18 @@ public final class TriggerRouter {
         case .cue:
             guard noteOn, let name = binding.cueName else { return nil }
             return .cueNamed(name)
+        case .page:
+            guard noteOn, let page = binding.livePage else { return nil }
+            return .page(page)
+        }
+    }
+
+    public func commands(forControlChange channel: Int, controller: Int, value: Int, page: Int?) -> [TriggerCommand] {
+        midi.compactMap { binding in
+            guard binding.channel == channel, binding.controller == controller else { return nil }
+            if let wanted = binding.controllerValue, wanted != value { return nil }
+            if let livePage = binding.livePage, livePage != page { return nil }
+            return command(for: binding, noteOn: value > 0)
         }
     }
 

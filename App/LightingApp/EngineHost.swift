@@ -141,6 +141,16 @@ final class EngineHost {
         queue.sync { try? engine.handleMIDI(channel: channel, note: note, velocity: velocity, noteOn: noteOn) }
     }
 
+    func handleProgramChange(channel: Int, program: Int) {
+        let frame: Frame? = queue.sync {
+            try? engine.handleProgramChange(channel: channel, program: program)
+            return makeFrame()
+        }
+        if let frame {
+            DispatchQueue.main.async { self.onFrame?(frame) }
+        }
+    }
+
     func handleMIDIControl(channel: Int, controller: Int, value: Int) -> Engine.HotkeyEventResult? {
         queue.sync { try? engine.handleMIDIControl(channel: channel, controller: controller, value: value) }
     }

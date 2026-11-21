@@ -150,6 +150,11 @@ final class ShowSession: ObservableObject {
                 self?.acceptControl(result)
             }
         }
+        midi.onProgram = { [weak self] channel, program in
+            Task { @MainActor in
+                self?.host.handleProgramChange(channel: channel, program: program)
+            }
+        }
         midi.onControl = { [weak self] channel, controller, value in
             Task { @MainActor in
                 guard let result = self?.host.handleMIDIControl(channel: channel, controller: controller, value: value) else { return }
@@ -421,6 +426,18 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func level(attribute: String) -> Double {
+        guard let id = selectedFixtureIDs.sorted().first else { return 0 }
+        return host.level(fixture: id, attribute: attribute) ?? 0
+    }
+
+    func tapTempo() -> Double {
+        var bpm = 120.0
+        host.command { bpm = $0.tapTempo() }
+        publishNow()
+        return bpm
+    }
+
     func setLevel(attribute: String, value: Double) {
         guard !locked else { return }
         host.setProgrammer(fixtures: selectedFixtureIDs, attribute: attribute, value: value)
@@ -462,7 +479,10 @@ final class ShowSession: ObservableObject {
         if extensions.contains("gdtf") {
             panel.allowedContentTypes = [.data]
         } else if extensions.contains("lightkeyproj") {
-            panel.allowedContentTypes = [.data, .xml]
+            var types: [UTType] = [.data, .xml]
+            if let project = UTType(filenameExtension: "lightkeyproj") { types.insert(project, at: 0) }
+            panel.allowedContentTypes = types
+            panel.allowsOtherFileTypes = true
         } else if extensions.contains("json") {
             panel.allowedContentTypes = [.json]
         } else if extensions.contains("csv") {

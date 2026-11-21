@@ -72,13 +72,7 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Group {
-                if session.mode == .design {
-                    DesignView()
-                } else {
-                    LiveView()
-                }
-            }
+            ConsoleShell()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             statusBar
         }
@@ -155,13 +149,14 @@ struct RootView: View {
                 .font(.caption)
                 .foregroundStyle(ConsoleTheme.secondary)
             Spacer()
-            Button("Design") { session.mode = .design }
-                .buttonStyle(ConsoleChipStyle(selected: session.mode == .design))
-                .accessibilityIdentifier(AX.design)
-            Button("Live") { session.mode = .live }
+            Text(session.programmerOn ? "Programmer overrides live output" : "No overrides")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(session.programmerOn ? ConsoleTheme.go : ConsoleTheme.secondary)
+            Button("Clear") { session.clearProgrammer() }
+                .buttonStyle(ConsoleChipStyle(selected: false))
+                .disabled(!session.programmerOn)
             Button("Live Window") { openLiveWindow() }
-                .buttonStyle(ConsoleChipStyle(selected: session.mode == .live))
-                .accessibilityIdentifier(AX.live)
+                .buttonStyle(ConsoleChipStyle(selected: false))
             Button(session.locked ? "Unlock" : "Lock") {
                 if session.locked { session.showUnlock = true } else { session.lock() }
             }
