@@ -113,6 +113,23 @@ final class ConsoleParityTests: XCTestCase {
         engine.clearProgrammer()
         engine.pasteProgrammer(copied, onto: ["a"])
         XCTAssertEqual(engine.value(fixture: "a", attribute: "dimmer") ?? 0, 0.7, accuracy: 0.02)
+        let sharedType = FixtureType(id: "t", name: "T", modes: [
+            FixtureMode(id: "m", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)]),
+        ])
+        let overlap = Show(
+            name: "Share",
+            fixtureTypes: [sharedType],
+            fixtures: [
+                Fixture(id: "a", typeID: "t", modeID: "m", universe: 1, address: 1, sharedAddress: true),
+                Fixture(id: "b", typeID: "t", modeID: "m", universe: 1, address: 1, sharedAddress: true),
+            ],
+            cues: [Cue(id: "idle")],
+            playbacks: [Playback(id: "go", priority: 1, cueIDs: ["idle"], moveInBlack: false)]
+        )
+        XCTAssertNoThrow(try ShowIndex(overlap))
+        var refused = overlap
+        refused.fixtures[1].sharedAddress = false
+        XCTAssertThrowsError(try ShowIndex(refused))
         engine.setFreeze(true)
         let frozen = engine.dmx(universe: 1, address: 1)
         try engine.setProgrammer(fixture: "a", attribute: "dimmer", value: 0)

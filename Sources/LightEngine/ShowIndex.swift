@@ -38,6 +38,7 @@ final class ShowIndex {
         var byFixture: [String: [Slot]] = [:]
         var occupied: [Int: Set<Int>] = [:]
         var universeSet: Set<Int> = []
+        var addressOwners: [Int: [Int: String]] = [:]
 
         for fixture in show.fixtures {
             guard let type = types[fixture.typeID] else {
@@ -62,10 +63,15 @@ final class ShowIndex {
                     throw LightError("Fixture \(fixture.id) runs past DMX address 512 (ends at \(end))")
                 }
                 for used in address...end {
-                    if occupied[fixture.universe, default: []].contains(used) {
-                        throw LightError("DMX \(fixture.universe).\(used) is patched more than once (fixture \(fixture.id))")
+                    if let owner = addressOwners[fixture.universe]?[used] {
+                        let otherShares = show.fixtures.first { $0.id == owner }?.sharedAddress == true
+                        if !(fixture.sharedAddress && otherShares) {
+                            throw LightError("DMX \(fixture.universe).\(used) is patched more than once (fixture \(fixture.id))")
+                        }
+                    } else {
+                        addressOwners[fixture.universe, default: [:]][used] = fixture.id
+                        occupied[fixture.universe, default: []].insert(used)
                     }
-                    occupied[fixture.universe, default: []].insert(used)
                 }
                 universeSet.insert(fixture.universe)
                 if channel.gap {

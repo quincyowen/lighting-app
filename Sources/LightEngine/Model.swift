@@ -539,6 +539,8 @@ public struct Fixture: Codable, Equatable {
     public var beams: [BeamPose]
     /// A disabled fixture stays patched and sends zeros.
     public var disabled: Bool
+    /// This fixture may sit on addresses already used by another fixture that also opts in.
+    public var sharedAddress: Bool
     /// Intensity ignores the grand master. Blackout still reaches it.
     public var ignoreGrandMaster: Bool
     /// Pixel grid recorded at patch time.
@@ -568,6 +570,7 @@ public struct Fixture: Codable, Equatable {
         roll: Double? = nil,
         beams: [BeamPose] = [],
         disabled: Bool = false,
+        sharedAddress: Bool = false,
         ignoreGrandMaster: Bool = false,
         pixelsWide: Int? = nil,
         pixelsHigh: Int? = nil
@@ -594,6 +597,7 @@ public struct Fixture: Codable, Equatable {
         self.roll = roll
         self.beams = beams
         self.disabled = disabled
+        self.sharedAddress = sharedAddress
         self.ignoreGrandMaster = ignoreGrandMaster
         self.pixelsWide = pixelsWide
         self.pixelsHigh = pixelsHigh
@@ -603,7 +607,7 @@ public struct Fixture: Codable, Equatable {
         case id, name, universe, address, neverMoveInBlack, stageX, stageY
         case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
         case xMM, yMM, zMM, pitch, roll, beams
-        case disabled, ignoreGrandMaster, pixelsWide, pixelsHigh
+        case disabled, sharedAddress, ignoreGrandMaster, pixelsWide, pixelsHigh
         case typeID = "type"
         case modeID = "mode"
     }
@@ -632,6 +636,7 @@ public struct Fixture: Codable, Equatable {
         roll = try c.decodeIfPresent(Double.self, forKey: .roll)
         beams = try c.decodeIfPresent([BeamPose].self, forKey: .beams) ?? []
         disabled = try c.decodeIfPresent(Bool.self, forKey: .disabled) ?? false
+        sharedAddress = try c.decodeIfPresent(Bool.self, forKey: .sharedAddress) ?? false
         ignoreGrandMaster = try c.decodeIfPresent(Bool.self, forKey: .ignoreGrandMaster) ?? false
         pixelsWide = try c.decodeIfPresent(Int.self, forKey: .pixelsWide)
         pixelsHigh = try c.decodeIfPresent(Int.self, forKey: .pixelsHigh)
@@ -661,6 +666,7 @@ public struct Fixture: Codable, Equatable {
         try c.encodeIfPresent(roll, forKey: .roll)
         if !beams.isEmpty { try c.encode(beams, forKey: .beams) }
         if disabled { try c.encode(disabled, forKey: .disabled) }
+        if sharedAddress { try c.encode(sharedAddress, forKey: .sharedAddress) }
         if ignoreGrandMaster { try c.encode(ignoreGrandMaster, forKey: .ignoreGrandMaster) }
         try c.encodeIfPresent(pixelsWide, forKey: .pixelsWide)
         try c.encodeIfPresent(pixelsHigh, forKey: .pixelsHigh)

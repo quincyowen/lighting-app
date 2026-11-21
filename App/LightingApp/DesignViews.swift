@@ -179,7 +179,7 @@ struct PatchList: View {
                     .overlay(Circle().stroke(session.outlineColor(look?.outline), lineWidth: 2))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fixture.name).foregroundStyle(ConsoleTheme.text)
-                    Text("U\(fixture.universe) · \(fixture.address) · \(typeName)")
+                    Text("U\(fixture.universe) · \(fixture.address) · \(typeName)\(fixture.sharedAddress ? " · shared" : "")")
                         .font(.caption)
                         .foregroundStyle(ConsoleTheme.secondary)
                 }
@@ -189,6 +189,11 @@ struct PatchList: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(selected ? ConsoleTheme.raised : Color.white.opacity(0.03)))
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(fixture.sharedAddress ? "Stop sharing this address" : "Share this address") {
+                session.updateFixture(fixture.id) { $0.sharedAddress.toggle() }
+            }
+        }
     }
 
     private func importFile(table: Bool) {
