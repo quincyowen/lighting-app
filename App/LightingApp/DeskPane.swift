@@ -60,6 +60,9 @@ struct DeskPane: View {
                         Slider(value: attributeBinding(attribute), in: 0...1)
                     }
                 }
+                Text("RDM writes need confirmation, and a running show needs a second confirmation. USB RDM comes later. Discovery packets are ArtTod requests for the Storm 10.")
+                    .font(.caption2)
+                    .foregroundStyle(ConsoleTheme.secondary)
                 Text("Tracking").font(.caption.weight(.bold))
                 let rows = ConsoleParity.tracking(cues: session.show.cues).prefix(12)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, cell in
