@@ -74,6 +74,21 @@ final class ShowSession: ObservableObject {
     convenience init() {
         let arguments = CommandLine.arguments
         let export = Self.flagDirectory(arguments, name: "-export-screenshots")
+        if let open = Self.flagValue(arguments, name: "-LightingOpen"),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: open)),
+           case .show(let imported, _) = try? ShowImport.importData(data, filename: URL(fileURLWithPath: open).lastPathComponent) {
+            self.init(
+                show: imported,
+                services: true,
+                persist: false,
+                locked: false,
+                fileURL: nil,
+                prime: true,
+                exportDirectory: export,
+                startLive: true
+            )
+            return
+        }
         if arguments.contains("-LightingSample") {
             self.init(
                 show: ShowFile.loadSample(),
@@ -525,6 +540,7 @@ final class ShowSession: ObservableObject {
                 selectDefaults()
                 markDirty()
                 status = "Imported \(filename)"
+                writeImportLog(report)
                 alertText = report.summary.isEmpty ? nil : report.summary
                 publishNow()
             }
@@ -1469,6 +1485,20 @@ final class ShowSession: ObservableObject {
         case .sacn:
             return base + " · visualizer sACN \(show.settings.visualizerHost)"
         }
+    }
+
+    private func writeImportLog(_ report: ImportReport) {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Lighting", isDirectory: true)
+        guard let directory else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("Import Log.txt")
+        try? report.logText.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func flagValue(_ arguments: [String], name: String) -> String? {
+        guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
     }
 
     private static func flagDirectory(_ arguments: [String], name: String) -> URL? {

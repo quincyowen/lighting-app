@@ -9,6 +9,7 @@ struct ConsoleShell: View {
     @State private var showLists = false
     @State private var bpm = 120.0
     @State private var lasso: CGRect?
+    @State private var heldFlash: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,7 @@ struct ConsoleShell: View {
             }
             .frame(maxHeight: .infinity)
             bottom
-                .frame(minHeight: 280, maxHeight: 420)
+                .frame(minHeight: 360)
         }
     }
 
@@ -35,7 +36,7 @@ struct ConsoleShell: View {
                 .pickerStyle(.segmented)
                 .frame(width: 180)
                 Spacer()
-                Text("\(visibleFixtures.count) fixtures")
+                Text(plotCaption)
                     .font(.caption)
                     .foregroundStyle(ConsoleTheme.secondary)
             }
@@ -43,6 +44,9 @@ struct ConsoleShell: View {
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     plotBackground(in: geo.size)
+                    ForEach(session.show.scene?.artwork ?? []) { mark in
+                        plotMark(mark, in: geo.size)
+                    }
                     ForEach(visibleFixtures, id: \.id) { fixture in
                         fixtureIcon(fixture, in: geo.size)
                     }
@@ -69,6 +73,16 @@ struct ConsoleShell: View {
         }
     }
 
+    private var storedFixtures: [Fixture] {
+        session.show.fixtures.filter { $0.layerID == "storage" }
+    }
+
+    private var plotCaption: String {
+        let stored = storedFixtures.count
+        if stored == 0 { return "\(visibleFixtures.count) on the plot" }
+        return "\(visibleFixtures.count) on the plot, \(stored) in storage"
+    }
+
     private func plotBackground(in size: CGSize) -> some View {
         ZStack {
             Color(red: 0.12, green: 0.16, blue: 0.26)
@@ -86,45 +100,97 @@ struct ConsoleShell: View {
     }
 
     private func fixtureIcon(_ fixture: Fixture, in size: CGSize) -> some View {
-        let point = plotPoint(fixture, in: size)
+        let point = plotPoint(fixture.xMM, fixture.yMM, fixture.stageX, fixture.stageY, in: size)
         let selected = session.selectedFixtureIDs.contains(fixture.id)
         let look = session.looks[fixture.id]
-        return VStack(spacing: 2) {
-            Circle()
-                .fill(look?.display ?? Color.white.opacity(0.2))
-                .frame(width: 18, height: 18)
-                .overlay(Circle().stroke(selected ? ConsoleTheme.back : Color.white.opacity(0.4), lineWidth: selected ? 3 : 1))
+        let glow = look?.display ?? Color.white.opacity(0.25)
+        let head = fixture.name.uppercased().hasPrefix("MH") || fixture.name.uppercased().hasPrefix("F")
+        return VStack(spacing: 1) {
+            ZStack {
+                Circle()
+                    .fill(glow)
+                    .frame(width: head ? 30 : 22, height: head ? 30 : 16)
+                    .blur(radius: 5)
+                    .opacity(0.95)
+                if head {
+                    Circle()
+                        .fill(Color(red: 0.75, green: 0.78, blue: 0.82))
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().fill(glow).padding(3))
+                        .overlay(Circle().stroke(selected ? ConsoleTheme.back : Color.white, lineWidth: selected ? 2 : 1))
+                } else {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(red: 0.82, green: 0.84, blue: 0.88))
+                        .frame(width: fixture.name.uppercased().hasPrefix("P") ? 14 : 26, height: fixture.name.uppercased().hasPrefix("P") ? 14 : 8)
+                        .overlay(RoundedRectangle(cornerRadius: 2).fill(glow).padding(1))
+                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(selected ? ConsoleTheme.back : Color.white, lineWidth: selected ? 2 : 1))
+                }
+            }
             Text(fixture.name)
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
+                .padding(.horizontal, 3)
+                .background(selected ? ConsoleTheme.back.opacity(0.85) : Color.black.opacity(0.35))
+                .clipShape(RoundedRectangle(cornerRadius: 2))
         }
         .position(point)
         .onTapGesture { session.toggleFixture(fixture.id, exclusive: false) }
     }
 
-    private func plotPoint(_ fixture: Fixture, in size: CGSize) -> CGPoint {
-        let points = visibleFixtures.compactMap { fixture -> (Double, Double)? in
-            if let x = fixture.xMM, let y = fixture.yMM { return (x, y) }
-            if let x = fixture.stageX, let y = fixture.stageY { return (x, y) }
-            return nil
+    private func plotMark(_ mark: PlotArtwork, in size: CGSize) -> some View {
+        let center = plotPoint(mark.x, mark.y, nil, nil, in: size)
+        let span = plotSpan(in: size)
+        let width = max(2, abs(mark.width) * span.x)
+        let height = max(2, abs(mark.height) * span.y)
+        return Group {
+            if mark.kind == "oval" {
+                Ellipse().stroke(Color.white.opacity(0.35), lineWidth: 1)
+            } else if mark.kind == "line" {
+                Capsule().fill(Color.white.opacity(0.28))
+            } else if mark.kind == "text" {
+                Text(mark.title ?? "").font(.caption2).foregroundStyle(Color.white.opacity(0.7))
+            } else {
+                Rectangle().stroke(Color.white.opacity(0.28), lineWidth: 1)
+            }
         }
-        let xs = points.map(\.0)
-        let ys = points.map(\.1)
-        let minX = xs.min() ?? 0
-        let maxX = xs.max() ?? 1
-        let minY = ys.min() ?? 0
-        let maxY = ys.max() ?? 1
-        let spanX = max(1, maxX - minX)
-        let spanY = max(1, maxY - minY)
-        let rawX = fixture.xMM ?? fixture.stageX ?? 0.5
-        let rawY = fixture.yMM ?? fixture.stageY ?? 0.5
-        let nx = points.isEmpty ? rawX : (rawX - minX) / spanX
-        let ny = points.isEmpty ? rawY : (rawY - minY) / spanY
-        let pad: CGFloat = 36
+        .frame(width: width, height: height)
+        .position(center)
+        .allowsHitTesting(false)
+    }
+
+    private func plotPoint(_ xMM: Double?, _ yMM: Double?, _ stageX: Double?, _ stageY: Double?, in size: CGSize) -> CGPoint {
+        let bounds = plotBounds()
+        let rawX = xMM ?? stageX ?? bounds.minX
+        let rawY = yMM ?? stageY ?? bounds.minY
+        let nx = (rawX - bounds.minX) / bounds.spanX
+        let ny = (rawY - bounds.minY) / bounds.spanY
+        let pad: CGFloat = 28
         return CGPoint(
             x: pad + nx * (size.width - pad * 2),
             y: pad + (1 - ny) * (size.height - pad * 2)
         )
+    }
+
+    private func plotSpan(in size: CGSize) -> (x: Double, y: Double) {
+        let bounds = plotBounds()
+        let pad = 56.0
+        return ((size.width - pad) / bounds.spanX, (size.height - pad) / bounds.spanY)
+    }
+
+    private func plotBounds() -> (minX: Double, minY: Double, spanX: Double, spanY: Double) {
+        var points: [(Double, Double)] = visibleFixtures.compactMap { fixture in
+            if let x = fixture.xMM, let y = fixture.yMM { return (x, y) }
+            if let x = fixture.stageX, let y = fixture.stageY { return (x, y) }
+            return nil
+        }
+        for mark in session.show.scene?.artwork ?? [] {
+            points.append((mark.x, mark.y))
+        }
+        let minX = points.map(\.0).min() ?? 0
+        let maxX = points.map(\.0).max() ?? 1
+        let minY = points.map(\.1).min() ?? 0
+        let maxY = points.map(\.1).max() ?? 1
+        return (minX, minY, max(1, maxX - minX), max(1, maxY - minY))
     }
 
     private func plotDrag(in size: CGSize) -> some Gesture {
@@ -136,7 +202,7 @@ struct ConsoleShell: View {
             .onEnded { value in
                 let origin = CGPoint(x: min(value.startLocation.x, value.location.x), y: min(value.startLocation.y, value.location.y))
                 let rect = CGRect(origin: origin, size: CGSize(width: abs(value.location.x - value.startLocation.x), height: abs(value.location.y - value.startLocation.y)))
-                let hits = visibleFixtures.filter { rect.contains(plotPoint($0, in: size)) }.map(\.id)
+                let hits = visibleFixtures.filter { rect.contains(plotPoint($0.xMM, $0.yMM, $0.stageX, $0.stageY, in: size)) }.map(\.id)
                 if !hits.isEmpty { session.selectedFixtureIDs = Set(hits) }
                 lasso = nil
             }
@@ -346,9 +412,13 @@ struct ConsoleShell: View {
                 .frame(width: 28, height: 160)
                 .rotationEffect(.degrees(-90))
                 .frame(width: 160, height: 28)
+                Button("\(Int(bpm))") { bpm = session.tapTempo() }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.bold))
+                Text("bpm").font(.caption2).foregroundStyle(ConsoleTheme.secondary)
             }
-            .frame(width: 70)
-            VStack(alignment: .leading, spacing: 6) {
+            .frame(width: 78)
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Picker("Page", selection: Binding(
                         get: { session.currentPage?.id ?? session.show.pages.first?.id ?? 0 },
@@ -358,20 +428,21 @@ struct ConsoleShell: View {
                             Text(page.name).tag(page.id)
                         }
                     }
-                    .frame(width: 240)
-                    Button("\(Int(bpm)) bpm") { bpm = session.tapTempo() }
-                        .buttonStyle(ConsoleChipStyle(selected: false))
+                    .frame(width: 260)
+                    Text("Exact Lightkey sizes")
+                        .font(.caption2)
+                        .foregroundStyle(ConsoleTheme.secondary)
                     Spacer()
                 }
-                GeometryReader { geo in
-                    let page = session.currentPage
-                    let frames = (page?.frames ?? []).sorted { ($0.kind == "frame" ? 0 : 1) < ($1.kind == "frame" ? 0 : 1) }
-                    ZStack(alignment: .topLeading) {
-                        ForEach(frames) { frame in
-                            liveItem(frame, in: geo.size, frames: frames)
-                        }
-                    }
+                ScrollView([.horizontal, .vertical]) {
+                    liveCanvas
+                        .frame(width: liveCanvasSize.width, height: liveCanvasSize.height, alignment: .topLeading)
                 }
+                DisclosureGroup("Advanced") {
+                    advancedLive
+                }
+                .font(.caption)
+                .padding(.trailing, 8)
             }
             .padding(8)
         }
@@ -379,38 +450,111 @@ struct ConsoleShell: View {
         .background(Color(red: 0.07, green: 0.09, blue: 0.13))
     }
 
-    private func liveItem(_ frame: LiveFrame, in size: CGSize, frames: [LiveFrame]) -> some View {
-        let scale = boardScale(frames, in: size)
-        let origin = boardOrigin(frames)
-        let x = (frame.x - origin.0) * scale
-        let y = (frame.y - origin.1) * scale
-        let width = max(24, frame.width * scale)
-        let height = max(18, frame.height * scale)
-        let body = Group {
+    private var liveCanvasSize: CGSize {
+        let frames = shownFrames
+        let maxX = frames.map { $0.x + $0.width }.max() ?? 400
+        let maxY = frames.map { $0.y + $0.height }.max() ?? 300
+        let minX = frames.map(\.x).min() ?? 0
+        let minY = frames.map(\.y).min() ?? 0
+        return CGSize(width: max(400, maxX - minX + 24), height: max(240, maxY - minY + 24))
+    }
+
+    private var shownFrames: [LiveFrame] {
+        let current = session.currentPage?.frames ?? []
+        let pinned = session.show.pages.flatMap(\.frames).filter(\.pinned)
+        var seen: Set<String> = []
+        return (pinned + current).filter { seen.insert($0.id).inserted }
+            .sorted { ($0.kind == "frame" ? 0 : 1) < ($1.kind == "frame" ? 0 : 1) }
+    }
+
+    private var liveCanvas: some View {
+        let frames = shownFrames
+        let originX = frames.map(\.x).min() ?? 0
+        let originY = frames.map(\.y).min() ?? 0
+        return ZStack(alignment: .topLeading) {
+            ForEach(frames) { frame in
+                liveItem(frame, originX: originX, originY: originY)
+            }
+        }
+    }
+
+    private func liveItem(_ frame: LiveFrame, originX: Double, originY: Double) -> some View {
+        let width = max(8, frame.width)
+        let height = max(8, frame.height)
+        return Group {
             if frame.kind == "frame" {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                    .background(Color.white.opacity(0.03))
                     .overlay(alignment: .topLeading) {
-                        Text(frame.title).font(.caption.weight(.semibold)).padding(4)
+                        Text(frame.title).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.top, 4)
                     }
                     .allowsHitTesting(false)
+            } else if frame.kind == "label" {
+                Text(frame.title)
+                    .font(.caption2)
+                    .foregroundStyle(ConsoleTheme.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
                 liveButton(frame)
             }
         }
         .frame(width: width, height: height)
-        .position(x: x + width / 2, y: y + height / 2)
-        if editingBoard && frame.kind != "frame" {
-            return AnyView(body.gesture(dragFrame(frame, scale: scale)))
+        .position(x: frame.x - originX + width / 2 + 8, y: frame.y - originY + height / 2 + 8)
+        .contextMenu {
+            if frame.kind == "frame" {
+                Button(frame.pinned ? "Unpin from other pages" : "Pin on every page") {
+                    session.edit { show in
+                        for pageIndex in show.pages.indices {
+                            for index in show.pages[pageIndex].frames.indices where show.pages[pageIndex].frames[index].id == frame.id {
+                                show.pages[pageIndex].frames[index].pinned.toggle()
+                            }
+                        }
+                    }
+                }
+            }
         }
-        return AnyView(body)
+    }
+
+    private var advancedLive: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Pinned frames stay up on every page. Group masters scale a group's intensity without covering a Design override. Move in black pre-positions a cue list while the fixtures are dark.")
+                .foregroundStyle(ConsoleTheme.secondary)
+            if let playback = session.selectedPlayback {
+                Toggle("Move in black for \(playback.name)", isOn: Binding(
+                    get: { playback.moveInBlack },
+                    set: { value in
+                        session.edit { show in
+                            guard let index = show.playbacks.firstIndex(where: { $0.id == playback.id }) else { return }
+                            show.playbacks[index].moveInBlack = value
+                        }
+                    }
+                ))
+            }
+            ForEach(session.show.groups.prefix(6), id: \.id) { group in
+                HStack {
+                    Text(group.name).frame(width: 140, alignment: .leading)
+                    Slider(value: Binding(
+                        get: { group.master },
+                        set: { value in
+                            session.edit { show in
+                                guard let index = show.groups.firstIndex(where: { $0.id == group.id }) else { return }
+                                show.groups[index].master = value
+                            }
+                        }
+                    ), in: 0...1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private func liveButton(_ frame: LiveFrame) -> some View {
         let active = session.snapshot?.playbacks.first { $0.id == frame.playbackID }?.active == true
         let letter = session.show.hotkeys.first { $0.playbackID == frame.playbackID }?.chord.key
         return Button {
-            if let id = frame.playbackID { session.press(id, down: true) }
+            guard frame.kind != "flash", let id = frame.playbackID else { return }
+            session.press(id, down: true)
         } label: {
             HStack {
                 Text(frame.title).font(.caption.weight(.bold)).lineLimit(2)
@@ -430,36 +574,19 @@ struct ConsoleShell: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .assignControl(HotkeyLearn(action: .toggle, mode: .toggle, playbackID: frame.playbackID, replace: true))
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+            guard frame.kind == "flash", heldFlash != frame.id, let id = frame.playbackID else { return }
+            heldFlash = frame.id
+            session.press(id, down: true)
+        }.onEnded { _ in
+            guard frame.kind == "flash", let id = frame.playbackID else { return }
+            heldFlash = nil
+            session.press(id, down: false)
+        })
+        .assignControl(HotkeyLearn(action: frame.kind == "flash" ? .flash : .toggle, mode: frame.kind == "flash" ? .hold : .toggle, playbackID: frame.playbackID, replace: true))
         .foregroundStyle(.white)
     }
 
-    private func dragFrame(_ frame: LiveFrame, scale: Double) -> some Gesture {
-        DragGesture().onEnded { value in
-            guard let page = session.currentPage else { return }
-            session.edit { show in
-                guard let pageIndex = show.pages.firstIndex(where: { $0.id == page.id }),
-                      let index = show.pages[pageIndex].frames.firstIndex(where: { $0.id == frame.id }) else { return }
-                show.pages[pageIndex].frames[index].x += value.translation.width / scale
-                show.pages[pageIndex].frames[index].y += value.translation.height / scale
-            }
-        }
-    }
-
-    private func boardOrigin(_ frames: [LiveFrame]) -> (Double, Double) {
-        let minX = frames.map(\.x).min() ?? 0
-        let minY = frames.map(\.y).min() ?? 0
-        return (minX, minY)
-    }
-
-    private func boardScale(_ frames: [LiveFrame], in size: CGSize) -> Double {
-        let maxX = frames.map { $0.x + $0.width }.max() ?? 1
-        let maxY = frames.map { $0.y + $0.height }.max() ?? 1
-        let origin = boardOrigin(frames)
-        let spanX = max(1, maxX - origin.0)
-        let spanY = max(1, maxY - origin.1)
-        return min((size.width - 8) / spanX, (size.height - 8) / spanY)
-    }
 }
 
 private extension Color {

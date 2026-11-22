@@ -89,6 +89,12 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
     public var color: String
     public var hotkey: String?
     public var section: String?
+    /// Lightkey priority. Higher wins. The page and frame are applied separately.
+    public var priority: Int
+    /// Stays on screen and keeps outputting when the live page changes.
+    public var pinned: Bool
+    /// Group-master level, 0...1. Used when kind is "groupMaster".
+    public var level: Double
 
     public init(
         id: String,
@@ -103,7 +109,10 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         height: Double = 36,
         color: String = "3a4a68",
         hotkey: String? = nil,
-        section: String? = nil
+        section: String? = nil,
+        priority: Int = 5,
+        pinned: Bool = false,
+        level: Double = 1
     ) {
         self.id = id
         self.title = title
@@ -118,6 +127,54 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         self.color = color
         self.hotkey = hotkey
         self.section = section
+        self.priority = priority
+        self.pinned = pinned
+        self.level = level
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, kind, playbackID, radioGroup, alwaysOneActive
+        case x, y, width, height, color, hotkey, section, priority, pinned, level
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? id
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "button"
+        playbackID = try c.decodeIfPresent(String.self, forKey: .playbackID)
+        radioGroup = try c.decodeIfPresent(String.self, forKey: .radioGroup)
+        alwaysOneActive = try c.decodeIfPresent(Bool.self, forKey: .alwaysOneActive) ?? false
+        x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
+        y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 120
+        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 36
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "3a4a68"
+        hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey)
+        section = try c.decodeIfPresent(String.self, forKey: .section)
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 5
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        level = try c.decodeIfPresent(Double.self, forKey: .level) ?? 1
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(playbackID, forKey: .playbackID)
+        try c.encodeIfPresent(radioGroup, forKey: .radioGroup)
+        try c.encode(alwaysOneActive, forKey: .alwaysOneActive)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(color, forKey: .color)
+        try c.encodeIfPresent(hotkey, forKey: .hotkey)
+        try c.encodeIfPresent(section, forKey: .section)
+        try c.encode(priority, forKey: .priority)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encode(level, forKey: .level)
     }
 }
 

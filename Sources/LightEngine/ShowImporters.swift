@@ -10,7 +10,15 @@ public struct ImportReport: Equatable {
     }
 
     public var summary: String {
-        (notes + unmapped.map { "Unmapped: \($0)" }).joined(separator: "\n")
+        var lines = notes
+        if !unmapped.isEmpty {
+            lines.append("Some Lightkey details did not come across (\(unmapped.count) kinds). The names are in the import log, not in this window.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public var logText: String {
+        (notes + [""] + unmapped.map { "Left out: \($0)" }).joined(separator: "\n")
     }
 }
 
@@ -261,8 +269,9 @@ enum LightkeyProjectImport {
 
         _ = library
         let assembled = try assemble(graph: graph, top: top, profiles: profiles, notes: &notes, unmapped: &unmapped)
-        if !unmapped.isEmpty { notes.append("Some Lightkey data was left out. Movement paths and native effects are kept as names, not played back yet.") }
-        notes.append("Button colors are not stored in this Lightkey file, so the live board tints each button from its frame.")
+        notes.insert("Imported \(assembled.show.fixtures.count) fixtures and \(assembled.show.pages.count) live pages. \(assembled.show.fixtures.filter { $0.layerID == "storage" }.count) fixtures are in storage, so they are not on the stage plot.", at: 0)
+        if !unmapped.isEmpty { notes.append("Movement paths and native effects were kept as names. They do not play back yet.") }
+        notes.append("Button colors are not stored in this Lightkey file, so each button is tinted from its frame.")
         if assembled.usesESP {
             notes.append("This show was saved for ENTTEC ESP Net. Switch the Storm to Art-Net or sACN in its web page before sending DMX. The project file has no IP address.")
         }
@@ -419,7 +428,7 @@ enum LightkeyProjectImport {
             panelFrames[uuid] = frames
             panelPlaybacks[uuid] = frames.compactMap(\.playbackID)
             pageByUUID[uuid] = pages.count
-            pages.append(Page(id: pages.count, name: graph.string(panel["name"]) ?? "Page \(pages.count + 1)", playbackIDs: [], frames: []))
+            pages.append(Page(id: pages.count, name: graph.string(panel["name"]) ?? "Page \(pages.count + 1)", playbackIDs: [], frames: [], priority: graph.int(panel["priority"]) ?? 5))
         }
         var programPages: [Int: String] = [:]
         for binding in graph.instances(of: "LXBinding") {
@@ -439,7 +448,7 @@ enum LightkeyProjectImport {
             for program in programPages.keys.sorted() {
                 guard let uuid = programPages[program], let old = pageByUUID[uuid] else { continue }
                 let source = pages[old]
-                ordered.append(Page(id: program, name: source.name, playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? [], fade: source.fade))
+                ordered.append(Page(id: program, name: source.name, playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? [], fade: source.fade, priority: source.priority))
                 used.insert(uuid)
                 pageByUUID[uuid] = program
             }
@@ -447,7 +456,7 @@ enum LightkeyProjectImport {
             for panel in panels {
                 let uuid = graph.uuidString(panel["UUID"]) ?? ""
                 if used.contains(uuid) { continue }
-                ordered.append(Page(id: next, name: graph.string(panel["name"]) ?? "Page", playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? []))
+                ordered.append(Page(id: next, name: graph.string(panel["name"]) ?? "Page", playbackIDs: panelPlaybacks[uuid] ?? [], frames: panelFrames[uuid] ?? [], priority: graph.int(panel["priority"]) ?? 5))
                 pageByUUID[uuid] = next
                 next += 1
             }
@@ -474,6 +483,7 @@ enum LightkeyProjectImport {
             playbacks.append(Playback(id: id, name: name, priority: 1, cueIDs: ids, moveInBlack: false))
         }
 
+        applyLiveStacking(&playbacks, pages: pages)
         var midi: [MIDIBinding] = []
         var hotkeys: [HotkeyBinding] = []
         for raw in graph.instances(of: "LXBinding") {
@@ -528,6 +538,7 @@ enum LightkeyProjectImport {
             playbacks: playbacks.isEmpty ? [Playback(id: "empty", priority: 1, cueIDs: cues.isEmpty ? ["empty"] : [cues[0].id], moveInBlack: false)] : playbacks,
             pages: pages.isEmpty ? [Page(id: 1, name: "Live", playbackIDs: playbacks.map(\.id))] : pages,
             midi: midi,
+            scene: plotScene(graph: graph, top: top),
             hotkeys: hotkeys,
             universeOutputs: universeOutputs
         )
@@ -548,10 +559,10 @@ enum LightkeyProjectImport {
 
     private static func liveFrames(_ panel: [String: Any], graph: ArchiveGraph, playbackForCue: [String: String], cuePage: inout [String: Int], pageID: Int) -> [LiveFrame] {
         let items = graph.array(panel["items"])
-        var frames: [(x: Double, y: Double, w: Double, h: Double, name: String)] = []
+        var frames: [(x: Double, y: Double, w: Double, h: Double, name: String, priority: Int)] = []
         for item in items where graph.className(item) == "LXCpanFrame" {
             let rect = ArchiveGraph.rect(graph.text(item["rect"])) ?? (0, 0, 200, 80)
-            frames.append((rect.0, rect.1, rect.2, rect.3, graph.string(item["name"]) ?? "Frame"))
+            frames.append((rect.0, rect.1, rect.2, rect.3, graph.string(item["name"]) ?? "Frame", graph.int(item["priority"]) ?? 5))
         }
         var result: [LiveFrame] = []
         for item in items where graph.className(item) == "LXCpanButton" {
@@ -570,10 +581,24 @@ enum LightkeyProjectImport {
                 playbackID: playback,
                 x: rect.0,
                 y: rect.1,
-                width: max(36, rect.2),
-                height: max(24, rect.3),
+                width: rect.2,
+                height: rect.3,
                 color: buttonTint(section: section, title: title),
-                section: section
+                section: section,
+                priority: graph.int(item["priority"]) ?? 5
+            ))
+        }
+        for item in items where graph.className(item) == "LXTextCanvasItem" {
+            let rect = ArchiveGraph.rect(graph.text(item["rect"])) ?? (0, 0, 160, 24)
+            result.append(LiveFrame(
+                id: "label-\(result.count)",
+                title: graph.string(item["string"]) ?? graph.string(item["text"]) ?? "",
+                kind: "label",
+                x: rect.0,
+                y: rect.1,
+                width: rect.2,
+                height: rect.3,
+                color: "00000000"
             ))
         }
         for frame in frames {
@@ -586,10 +611,50 @@ enum LightkeyProjectImport {
                 width: frame.w,
                 height: frame.h,
                 color: "1c2744",
-                section: frame.name
+                section: frame.name,
+                priority: frame.priority
             ))
         }
         return result
+    }
+
+    private static func applyLiveStacking(_ playbacks: inout [Playback], pages: [Page]) {
+        for page in pages {
+            let boxes = page.frames.filter { $0.kind == "frame" }
+            for button in page.frames where button.kind == "button" || button.kind == "flash" {
+                guard let playbackID = button.playbackID, let index = playbacks.firstIndex(where: { $0.id == playbackID }) else { continue }
+                let framePriority = boxes.first { $0.title == button.section }?.priority ?? 5
+                playbacks[index].priority = LiveBoardMath.rank(page: page.priority, frame: framePriority, button: button.priority)
+                if button.kind == "flash" { playbacks[index].button = .flash }
+            }
+        }
+    }
+
+    private static func plotScene(graph: ArchiveGraph, top: [String: Any]) -> StageScene? {
+        var marks: [PlotArtwork] = []
+        for stage in graph.array(top["stages"]) {
+            for item in graph.array(stage["items"]) {
+                let className = graph.className(item) ?? ""
+                let kind: String
+                if className.contains("Oval") { kind = "oval" }
+                else if className.contains("Spline") || className.contains("Line") { kind = "line" }
+                else if className.contains("Text") { kind = "text" }
+                else if className.contains("Rect") { kind = "rect" }
+                else { continue }
+                let center = ArchiveGraph.point(graph.text(item["center"])) ?? (0, 0)
+                let size = ArchiveGraph.point(graph.text(item["unrotatedSize"])) ?? (20, 20)
+                marks.append(PlotArtwork(
+                    id: "mark-\(marks.count)",
+                    kind: kind,
+                    x: center.0,
+                    y: center.1,
+                    width: size.0,
+                    height: size.1,
+                    title: graph.string(item["string"]) ?? graph.string(item["text"])
+                ))
+            }
+        }
+        return marks.isEmpty ? nil : StageScene(artwork: marks)
     }
 
     private static func collectCues(_ node: [String: Any]?, graph: ArchiveGraph, into ids: inout [String], playbackForCue: [String: String]) {

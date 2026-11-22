@@ -7,6 +7,8 @@ public struct StageScene: Codable, Equatable {
     public var references: [StageReference]
     public var room: StageRoom?
     public var pipes: [StagePipe]?
+    /// Shapes and labels from a Lightkey plot. Coordinates match fixture xMM/yMM.
+    public var artwork: [PlotArtwork]?
 
     public init(
         layers: [StageLayer] = [],
@@ -14,7 +16,8 @@ public struct StageScene: Codable, Equatable {
         focusPoints: [StageFocus] = [],
         references: [StageReference] = [],
         room: StageRoom? = nil,
-        pipes: [StagePipe]? = nil
+        pipes: [StagePipe]? = nil,
+        artwork: [PlotArtwork]? = nil
     ) {
         self.layers = layers
         self.classes = classes
@@ -22,6 +25,27 @@ public struct StageScene: Codable, Equatable {
         self.references = references
         self.room = room
         self.pipes = pipes
+        self.artwork = artwork
+    }
+}
+
+public struct PlotArtwork: Codable, Equatable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public var title: String?
+
+    public init(id: String, kind: String, x: Double, y: Double, width: Double, height: Double, title: String? = nil) {
+        self.id = id
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.title = title
     }
 }
 

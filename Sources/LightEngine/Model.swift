@@ -782,6 +782,8 @@ public struct Group: Codable, Equatable, Identifiable {
     public var childGroupIDs: [String]
     /// When set, members are also addressed as a row-major matrix.
     public var grid: GroupGrid?
+    /// Scales the intensity of this group's fixtures. 1 leaves them alone.
+    public var master: Double
 
     public init(
         id: String,
@@ -789,7 +791,8 @@ public struct Group: Codable, Equatable, Identifiable {
         fixtureIDs: [String],
         color: String = "66aaee",
         childGroupIDs: [String] = [],
-        grid: GroupGrid? = nil
+        grid: GroupGrid? = nil,
+        master: Double = 1
     ) {
         self.id = id
         self.name = name ?? id
@@ -797,12 +800,14 @@ public struct Group: Codable, Equatable, Identifiable {
         self.fixtureIDs = fixtureIDs
         self.childGroupIDs = childGroupIDs
         self.grid = grid
+        self.master = min(1, max(0, master))
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, color, grid
         case fixtureIDs = "fixtures"
         case childGroupIDs = "children"
+        case master
     }
 
     public init(from decoder: Decoder) throws {
@@ -813,6 +818,7 @@ public struct Group: Codable, Equatable, Identifiable {
         fixtureIDs = try c.decodeIfPresent([String].self, forKey: .fixtureIDs) ?? []
         childGroupIDs = try c.decodeIfPresent([String].self, forKey: .childGroupIDs) ?? []
         grid = try c.decodeIfPresent(GroupGrid.self, forKey: .grid)
+        master = try c.decodeIfPresent(Double.self, forKey: .master) ?? 1
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -823,6 +829,7 @@ public struct Group: Codable, Equatable, Identifiable {
         try c.encode(fixtureIDs, forKey: .fixtureIDs)
         if !childGroupIDs.isEmpty { try c.encode(childGroupIDs, forKey: .childGroupIDs) }
         try c.encodeIfPresent(grid, forKey: .grid)
+        if master != 1 { try c.encode(master, forKey: .master) }
     }
 }
 
@@ -1400,17 +1407,20 @@ public struct Page: Codable, Equatable {
     public var playbackIDs: [String]
     public var frames: [LiveFrame]
     public var fade: Double
+    /// Higher page priority wins when more than one page is visible.
+    public var priority: Int
 
-    public init(id: Int, name: String? = nil, playbackIDs: [String], frames: [LiveFrame] = [], fade: Double = 0) {
+    public init(id: Int, name: String? = nil, playbackIDs: [String], frames: [LiveFrame] = [], fade: Double = 0, priority: Int = 5) {
         self.id = id
         self.name = name ?? "Page \(id)"
         self.playbackIDs = playbackIDs
         self.frames = frames
         self.fade = fade
+        self.priority = priority
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, frames, fade
+        case id, name, frames, fade, priority
         case playbackIDs = "playbacks"
     }
 
@@ -1421,6 +1431,7 @@ public struct Page: Codable, Equatable {
         playbackIDs = try c.decodeIfPresent([String].self, forKey: .playbackIDs) ?? []
         frames = try c.decodeIfPresent([LiveFrame].self, forKey: .frames) ?? []
         fade = try c.decodeIfPresent(Double.self, forKey: .fade) ?? 0
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 5
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1430,6 +1441,7 @@ public struct Page: Codable, Equatable {
         try c.encode(playbackIDs, forKey: .playbackIDs)
         if !frames.isEmpty { try c.encode(frames, forKey: .frames) }
         if fade != 0 { try c.encode(fade, forKey: .fade) }
+        if priority != 5 { try c.encode(priority, forKey: .priority) }
     }
 }
 

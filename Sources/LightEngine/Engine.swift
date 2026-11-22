@@ -321,6 +321,12 @@ public final class Engine {
 
     public func press(_ id: String, down: Bool) throws {
         let playback = try requirePlayback(id)
+        if down {
+            if playback.button == .toggle, keepsOneButton(id) { return }
+            for sibling in LiveBoardMath.siblings(of: id, in: tiles(on: currentPage)) {
+                beginRelease(sibling)
+            }
+        }
         switch playback.button {
         case .go:
             if down { try go(id) }
@@ -386,8 +392,58 @@ public final class Engine {
         if !show.pages.isEmpty && !show.pages.contains(where: { $0.id == id }) {
             throw LightError("Unknown page \(id)")
         }
+        if let old = currentPage, old != id {
+            let leaving = buttonPlaybacks(on: old).filter { !isPinned($0) }
+            pageMemory[old] = leaving.filter { runtimes[$0]?.active == true && runtimes[$0]?.releasing != true }
+            for playbackID in leaving {
+                beginRelease(playbackID)
+            }
+            for playbackID in pageMemory[id] ?? [] {
+                guard let playback = index.playbacks[playbackID] else { continue }
+                let cueIndex = runtimes[playbackID]?.cueIndex ?? 0
+                try beginCue(playback, index: cueIndex, instant: false)
+            }
+        }
         currentPage = id
         render()
+    }
+
+    private var pageMemory: [Int: [String]] = [:]
+
+    private func tiles(on page: Int?) -> [LiveTile] {
+        guard let page, let found = show.pages.first(where: { $0.id == page }) else { return [] }
+        return found.frames.compactMap { frame in
+            guard frame.kind != "frame", let playbackID = frame.playbackID else { return nil }
+            return LiveTile(
+                id: frame.id,
+                playbackID: playbackID,
+                frame: frame.section,
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+                alwaysActive: frame.alwaysOneActive
+            )
+        }
+    }
+
+    private func buttonPlaybacks(on page: Int) -> [String] {
+        tiles(on: page).map(\.playbackID)
+    }
+
+    private func isPinned(_ playbackID: String) -> Bool {
+        show.pages.contains { page in
+            page.frames.contains { $0.playbackID == playbackID && $0.pinned }
+        }
+    }
+
+    private func keepsOneButton(_ id: String) -> Bool {
+        let tiles = tiles(on: currentPage)
+        let siblings = LiveBoardMath.siblings(of: id, in: tiles)
+        let members = tiles.filter { $0.playbackID == id || siblings.contains($0.playbackID) }
+        guard members.contains(where: \.alwaysActive) else { return false }
+        let anotherOn = siblings.contains { runtimes[$0]?.active == true && runtimes[$0]?.releasing != true }
+        return !anotherOn && runtimes[id]?.active == true
     }
 
     /// Ordered fixtures in a group, including nested groups. Empty when the group is unknown.
@@ -829,6 +885,13 @@ public final class Engine {
     }
 
     private func applyDesk(_ levels: inout [FixtureAttribute: Double]) {
+        let groups = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
+        for group in show.groups where group.master < 0.999 {
+            let members = Set(GroupMath.orderedMembers(group, groups: groups))
+            for key in Array(levels.keys) where index.isIntensity(key) && members.contains(key.fixture) && lastOwners[key] != Self.programmerOwnerID {
+                levels[key] = (levels[key] ?? 0) * group.master
+            }
+        }
         for (playbackID, modifier) in cueModifiers {
             guard runtimes[playbackID]?.active == true, runtimes[playbackID]?.releasing != true else { continue }
             for key in Array(levels.keys) where lastOwners[key] == playbackID {
