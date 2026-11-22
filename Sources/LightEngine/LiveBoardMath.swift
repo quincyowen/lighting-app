@@ -32,6 +32,14 @@ public struct LiveTile: Equatable {
 }
 
 public enum LiveBoardMath {
+    /// Background grid used while editing a live page. Touching snapped buttons stay exclusive.
+    public static let grid: Double = 8
+
+    public static func snap(_ value: Double, grid: Double = grid) -> Double {
+        guard grid > 0 else { return value }
+        return (value / grid).rounded() * grid
+    }
+
     /// Page priority outranks frame priority, which outranks button priority.
     public static func rank(page: Int, frame: Int, button: Int) -> Int {
         min(999_999, max(1, page * 10_000 + frame * 100 + button))

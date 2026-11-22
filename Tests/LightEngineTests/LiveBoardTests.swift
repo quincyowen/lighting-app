@@ -2,6 +2,12 @@ import XCTest
 @testable import LightEngine
 
 final class LiveBoardTests: XCTestCase {
+    func testEditGridSnapsToEightPoints() {
+        XCTAssertEqual(LiveBoardMath.snap(13), 16)
+        XCTAssertEqual(LiveBoardMath.snap(12), 16)
+        XCTAssertEqual(LiveBoardMath.snap(11), 8)
+    }
+
     func testTouchingButtonsInOneFrameAreExclusive() {
         let left = LiveTile(id: "a", playbackID: "a", frame: "Worship", x: 0, y: 0, width: 100, height: 36)
         let middle = LiveTile(id: "b", playbackID: "b", frame: "Worship", x: 100, y: 0, width: 100, height: 36)

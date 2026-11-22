@@ -12,6 +12,11 @@ struct ProfileLeaveQuestion: Identifiable, Equatable {
     var id: String { copyID }
 }
 
+enum LaunchFlags {
+    static var editLive = false
+    static var dropPreset = false
+}
+
 enum ConsoleMode: String {
     case design
     case live
@@ -73,6 +78,8 @@ final class ShowSession: ObservableObject {
 
     convenience init() {
         let arguments = CommandLine.arguments
+        LaunchFlags.editLive = arguments.contains("-LightingEdit")
+        LaunchFlags.dropPreset = arguments.contains("-LightingDrop")
         let export = Self.flagDirectory(arguments, name: "-export-screenshots")
         if let open = Self.flagValue(arguments, name: "-LightingOpen"),
            let data = try? Data(contentsOf: URL(fileURLWithPath: open)),
@@ -1484,6 +1491,192 @@ final class ShowSession: ObservableObject {
             return base + " · visualizer Art-Net \(show.settings.visualizerHost)"
         case .sacn:
             return base + " · visualizer sACN \(show.settings.visualizerHost)"
+        }
+    }
+
+    func definedCount(_ attribute: String) -> Int {
+        host.programmerDefined(attribute, fixtures: selectedFixtureIDs)
+    }
+
+    func clearAttribute(_ attribute: String) {
+        for id in selectedFixtureIDs {
+            host.clearProgrammer(fixture: id, attribute: attribute)
+        }
+        publishNow()
+    }
+
+    func setGroupMaster(_ id: String, _ value: Double, commit: Bool) {
+        host.setGroupMaster(id, value)
+        guard commit else { return }
+        edit { show in
+            guard let index = show.groups.firstIndex(where: { $0.id == id }) else { return }
+            show.groups[index].master = min(1, max(0, value))
+        }
+    }
+
+    func setFrameLevel(_ id: String, _ value: Double, commit: Bool) {
+        host.setFrameLevel(id, value)
+        guard commit else { return }
+        edit { show in
+            for page in show.pages.indices {
+                guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
+                show.pages[page].frames[index].level = min(1, max(0, value))
+            }
+        }
+    }
+
+    func addLiveControl(name: String, kind: String, presetID: String?, x: Double, y: Double) {
+        guard let pageID = currentPage?.id else { return }
+        edit { show in
+            guard let pageIndex = show.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            let cueID = FixtureMath.uniqueID("cue", taken: Set(show.cues.map(\.id)))
+            let playbackID = FixtureMath.uniqueID("pb", taken: Set(show.playbacks.map(\.id)))
+            let preset = presetID.flatMap { id in show.presets.first { $0.id == id } }
+            let title = preset?.name ?? name
+            show.cues.append(Cue(
+                id: cueID,
+                name: title,
+                fadeIn: 0.3,
+                fadeOut: 0.3,
+                presets: preset.map { [$0.id] } ?? [],
+                fixtureValues: preset?.fixtureValues ?? [:]
+            ))
+            show.playbacks.append(Playback(
+                id: playbackID,
+                name: title,
+                priority: LiveBoardMath.rank(page: show.pages[pageIndex].priority, frame: 5, button: 5),
+                cueIDs: [cueID],
+                moveInBlack: false,
+                button: kind == "flash" ? .flash : .toggle
+            ))
+            let frameID = FixtureMath.uniqueID("btn", taken: Set(show.pages.flatMap(\.frames).map(\.id)))
+            show.pages[pageIndex].frames.append(LiveFrame(
+                id: frameID,
+                title: title,
+                kind: kind,
+                playbackID: playbackID,
+                x: LiveBoardMath.snap(x),
+                y: LiveBoardMath.snap(y),
+                width: kind == "fader" ? 54 : 120,
+                height: kind == "fader" ? 160 : 36,
+                color: "3d6b4f"
+            ))
+            show.pages[pageIndex].playbackIDs.append(playbackID)
+        }
+        status = "Added \(name)"
+    }
+
+    func moveLiveFrame(_ id: String, x: Double, y: Double) {
+        edit { show in
+            for page in show.pages.indices {
+                guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
+                show.pages[page].frames[index].x = LiveBoardMath.snap(x)
+                show.pages[page].frames[index].y = LiveBoardMath.snap(y)
+            }
+        }
+    }
+
+    func resizeLiveFrame(_ id: String, width: Double, height: Double) {
+        edit { show in
+            for page in show.pages.indices {
+                guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
+                show.pages[page].frames[index].width = max(LiveBoardMath.grid, LiveBoardMath.snap(width))
+                show.pages[page].frames[index].height = max(LiveBoardMath.grid, LiveBoardMath.snap(height))
+            }
+        }
+    }
+
+    func duplicateLiveFrame(_ id: String) {
+        edit { show in
+            for page in show.pages.indices {
+                guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
+                var copy = show.pages[page].frames[index]
+                copy.id = FixtureMath.uniqueID(copy.id, taken: Set(show.pages.flatMap(\.frames).map(\.id)))
+                copy.x = LiveBoardMath.snap(copy.x + 16)
+                copy.y = LiveBoardMath.snap(copy.y + 16)
+                copy.title += " copy"
+                if let playbackID = copy.playbackID, let playback = show.playbacks.first(where: { $0.id == playbackID }) {
+                    let cueID = FixtureMath.uniqueID("cue", taken: Set(show.cues.map(\.id)))
+                    let newPlayback = FixtureMath.uniqueID("pb", taken: Set(show.playbacks.map(\.id)))
+                    if let cue = show.cues.first(where: { playback.cueIDs.contains($0.id) }) {
+                        var cueCopy = cue
+                        cueCopy.id = cueID
+                        cueCopy.name = copy.title
+                        show.cues.append(cueCopy)
+                    }
+                    var playbackCopy = playback
+                    playbackCopy.id = newPlayback
+                    playbackCopy.name = copy.title
+                    playbackCopy.cueIDs = [cueID]
+                    show.playbacks.append(playbackCopy)
+                    copy.playbackID = newPlayback
+                    show.pages[page].playbackIDs.append(newPlayback)
+                }
+                show.pages[page].frames.append(copy)
+            }
+        }
+    }
+
+    func deleteLiveFrame(_ id: String) {
+        edit { show in
+            for page in show.pages.indices {
+                show.pages[page].frames.removeAll { $0.id == id }
+            }
+        }
+    }
+
+    func updateLiveFrame(_ id: String, _ body: (inout LiveFrame, inout Show) -> Void) {
+        edit { show in
+            for page in show.pages.indices {
+                guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
+                var item = show.pages[page].frames[index]
+                body(&item, &show)
+                if let page = show.pages.indices.first(where: { show.pages[$0].frames.contains { $0.id == id } }),
+                   let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) {
+                    show.pages[page].frames[index] = item
+                }
+            }
+        }
+    }
+
+    func addPage(named name: String) {
+        let id = (show.pages.map(\.id).max() ?? 0) + 1
+        edit { show in
+            show.pages.append(Page(id: id, name: name, playbackIDs: []))
+        }
+        setPage(id)
+    }
+
+    func renamePage(_ id: Int, name: String) {
+        edit { show in
+            guard let index = show.pages.firstIndex(where: { $0.id == id }) else { return }
+            show.pages[index].name = name
+        }
+    }
+
+    func setPagePriority(_ id: Int, _ priority: Int) {
+        edit { show in
+            guard let index = show.pages.firstIndex(where: { $0.id == id }) else { return }
+            show.pages[index].priority = priority
+        }
+    }
+
+    func movePage(_ id: Int, up: Bool) {
+        edit { show in
+            guard let index = show.pages.firstIndex(where: { $0.id == id }) else { return }
+            let destination = up ? index - 1 : index + 1
+            guard show.pages.indices.contains(destination) else { return }
+            show.pages.swapAt(index, destination)
+        }
+    }
+
+    func deletePage(_ id: Int) {
+        guard show.pages.count > 1 else { return }
+        edit { show in
+            show.pages.removeAll { $0.id == id }
+        }
+        if currentPage?.id == id, let first = show.pages.first {
+            setPage(first.id)
         }
     }
 

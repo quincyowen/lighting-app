@@ -490,6 +490,25 @@ public final class Engine {
         render()
     }
 
+    public func clearProgrammer(fixture: String, attribute: String) {
+        programmerValues.removeValue(forKey: FixtureAttribute(fixture: fixture, attribute: attribute))
+        programmerEnabled = !programmerValues.isEmpty
+        render()
+    }
+
+    public func setGroupMaster(_ id: String, _ value: Double) {
+        groupMasterLive[id] = clamp01(value)
+        render()
+    }
+
+    public func setFrameLevel(_ id: String, _ value: Double) {
+        frameLevelLive[id] = clamp01(value)
+        render()
+    }
+
+    private var groupMasterLive: [String: Double] = [:]
+    private var frameLevelLive: [String: Double] = [:]
+
     public func clearProgrammer(fixtures: Set<String>) {
         programmerValues = programmerValues.filter { !fixtures.contains($0.key.fixture) }
         render()
@@ -886,10 +905,22 @@ public final class Engine {
 
     private func applyDesk(_ levels: inout [FixtureAttribute: Double]) {
         let groups = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
-        for group in show.groups where group.master < 0.999 {
+        for group in show.groups {
+            let scale = groupMasterLive[group.id] ?? group.master
+            guard scale < 0.999 else { continue }
             let members = Set(GroupMath.orderedMembers(group, groups: groups))
             for key in Array(levels.keys) where index.isIntensity(key) && members.contains(key.fixture) && lastOwners[key] != Self.programmerOwnerID {
-                levels[key] = (levels[key] ?? 0) * group.master
+                levels[key] = (levels[key] ?? 0) * scale
+            }
+        }
+        for page in show.pages where page.id == currentPage || page.frames.contains(where: \.pinned) {
+            for box in page.frames where box.kind == "frame" {
+                let scale = frameLevelLive[box.id] ?? box.level
+                guard scale < 0.999 else { continue }
+                let playbacks = Set(page.frames.filter { $0.section == box.title }.compactMap(\.playbackID))
+                for key in Array(levels.keys) where index.isIntensity(key) && playbacks.contains(lastOwners[key] ?? "") {
+                    levels[key] = (levels[key] ?? 0) * scale
+                }
             }
         }
         for (playbackID, modifier) in cueModifiers {

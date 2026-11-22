@@ -113,6 +113,27 @@ final class EngineHost {
         }
     }
 
+    func clearProgrammer(fixture: String, attribute: String) {
+        queue.sync {
+            programmer.removeValue(forKey: FixtureAttribute(fixture: fixture, attribute: attribute))
+            engine.clearProgrammer(fixture: fixture, attribute: attribute)
+        }
+    }
+
+    func setGroupMaster(_ id: String, _ value: Double) {
+        queue.sync { engine.setGroupMaster(id, value) }
+    }
+
+    func setFrameLevel(_ id: String, _ value: Double) {
+        queue.sync { engine.setFrameLevel(id, value) }
+    }
+
+    func programmerDefined(_ attribute: String, fixtures: Set<String>) -> Int {
+        queue.sync {
+            fixtures.filter { programmer[FixtureAttribute(fixture: $0, attribute: attribute)] != nil }.count
+        }
+    }
+
     func clearProgrammer() {
         queue.sync {
             programmer.removeAll()
