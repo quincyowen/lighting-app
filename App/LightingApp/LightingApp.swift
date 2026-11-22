@@ -140,16 +140,20 @@ struct RootView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            TextField("Show", text: showName)
-                .textFieldStyle(.plain)
-                .font(.headline)
-                .frame(maxWidth: 240)
-                .disabled(session.locked)
-            Text(session.fileLabel)
-                .font(.caption)
-                .foregroundStyle(ConsoleTheme.secondary)
             Spacer()
-            Text(session.programmerOn ? "Programmer overrides live output" : "No overrides")
+            VStack(spacing: 0) {
+                TextField("Show", text: showName)
+                    .textFieldStyle(.plain)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+                    .disabled(session.locked)
+                Text(session.fileLabel)
+                    .font(.caption2)
+                    .foregroundStyle(ConsoleTheme.secondary)
+            }
+            Spacer()
+            Text(session.programmerOn ? "Overrides" : "No overrides")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(session.programmerOn ? ConsoleTheme.go : ConsoleTheme.secondary)
             Button("Clear") { session.clearProgrammer() }

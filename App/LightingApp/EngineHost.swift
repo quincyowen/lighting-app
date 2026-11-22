@@ -142,6 +142,18 @@ final class EngineHost {
         }
     }
 
+    func activatePalette(_ id: String) {
+        queue.sync { try? engine.activatePalette(id) }
+    }
+
+    func paletteIsActive(_ id: String) -> Bool {
+        queue.sync { engine.paletteIsActive(id) }
+    }
+
+    func overrideValue(fixture: String, attribute: String) -> Double? {
+        queue.sync { programmer[FixtureAttribute(fixture: fixture, attribute: attribute)] }
+    }
+
     func setFader(_ id: String, _ value: Double) {
         queue.sync { try? engine.setFader(id, value) }
     }

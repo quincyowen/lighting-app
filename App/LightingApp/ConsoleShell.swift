@@ -15,6 +15,9 @@ struct ConsoleShell: View {
     @State private var showPages = false
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
+    @State private var presetQuery = ""
+    @State private var presetSelectionOnly = false
+    @State private var designProperty = "dimmer"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,8 +27,25 @@ struct ConsoleShell: View {
                     .frame(width: 280)
             }
             .frame(maxHeight: .infinity)
+            modeBar
             bottom
                 .frame(minHeight: 360)
+        }
+        .focusable()
+        .onKeyPress(phases: .down) { press in
+            guard session.mode == .design else { return .ignored }
+            switch press.characters.lowercased() {
+            case "d": designProperty = "dimmer"
+            case "c": designProperty = "color"
+            case "g": designProperty = "gobo"
+            case "p": designProperty = "position"
+            case "s": designProperty = "shutter"
+            case "z": designProperty = "zoom"
+            case "f": designProperty = "focus"
+            case "m": designProperty = "prism"
+            default: return .ignored
+            }
+            return .handled
         }
     }
 
@@ -70,9 +90,6 @@ struct ConsoleShell: View {
         .background(Color(red: 0.10, green: 0.14, blue: 0.22))
         .onAppear {
             if LaunchFlags.editLive { editingBoard = true }
-            if LaunchFlags.dropPreset, let preset = session.show.presets.first(where: { $0.name == "Front Wash" }) ?? session.show.presets.first {
-                session.addLiveControl(name: preset.name, kind: "button", presetID: preset.id, x: 640, y: 200)
-            }
         }
     }
 
@@ -115,37 +132,76 @@ struct ConsoleShell: View {
         let selected = session.selectedFixtureIDs.contains(fixture.id)
         let look = session.looks[fixture.id]
         let glow = look?.display ?? Color.white.opacity(0.25)
-        let head = fixture.name.uppercased().hasPrefix("MH") || fixture.name.uppercased().hasPrefix("F")
+        let kind = plotKind(fixture)
+        let nudge = labelNudge(for: fixture, in: size)
         return VStack(spacing: 1) {
             ZStack {
-                Circle()
-                    .fill(glow)
-                    .frame(width: head ? 30 : 22, height: head ? 30 : 16)
-                    .blur(radius: 5)
-                    .opacity(0.95)
-                if head {
-                    Circle()
-                        .fill(Color(red: 0.75, green: 0.78, blue: 0.82))
-                        .frame(width: 16, height: 16)
-                        .overlay(Circle().fill(glow).padding(3))
-                        .overlay(Circle().stroke(selected ? ConsoleTheme.back : Color.white, lineWidth: selected ? 2 : 1))
-                } else {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color(red: 0.82, green: 0.84, blue: 0.88))
-                        .frame(width: fixture.name.uppercased().hasPrefix("P") ? 14 : 26, height: fixture.name.uppercased().hasPrefix("P") ? 14 : 8)
-                        .overlay(RoundedRectangle(cornerRadius: 2).fill(glow).padding(1))
-                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(selected ? ConsoleTheme.back : Color.white, lineWidth: selected ? 2 : 1))
-                }
+                iconGlow(kind, glow: glow)
+                fixtureGlyph(kind, glow: glow, selected: selected)
             }
             Text(fixture.name)
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 3)
-                .background(selected ? ConsoleTheme.back.opacity(0.85) : Color.black.opacity(0.35))
+                .background(selected ? ConsoleTheme.back.opacity(0.9) : Color.black.opacity(0.55))
                 .clipShape(RoundedRectangle(cornerRadius: 2))
+                .offset(y: nudge)
         }
         .position(point)
         .onTapGesture { session.toggleFixture(fixture.id, exclusive: false) }
+    }
+
+    private func plotKind(_ fixture: Fixture) -> String {
+        let typeName = (session.show.fixtureTypes.first { $0.id == fixture.typeID }?.name ?? fixture.name).lowercased()
+        let channels = session.show.fixtureTypes.first { $0.id == fixture.typeID }?.modes.first { $0.id == fixture.modeID }?.channels.count ?? 0
+        let short = fixture.name.uppercased()
+        if typeName.contains("fog") || short.hasPrefix("F") { return "fog" }
+        if typeName.contains("pendant") || short.hasPrefix("P") { return "pendant" }
+        if typeName.contains("bulb") || channels <= 1 { return "bulb" }
+        if typeName.contains("bar") || typeName.contains("strip") || channels >= 24 { return "bar" }
+        if typeName.contains("beam") || typeName.contains("wash") || typeName.contains("moving") || short.hasPrefix("MH") { return "head" }
+        return "head"
+    }
+
+    private func labelNudge(for fixture: Fixture, in size: CGSize) -> CGFloat {
+        let points = visibleFixtures.map { item in
+            let point = plotPoint(item.xMM, item.yMM, item.stageX, item.stageY, in: size)
+            return (id: item.id, x: Double(point.x), y: Double(point.y))
+        }
+        return CGFloat(LiveBoardMath.labelNudges(points)[fixture.id] ?? 0)
+    }
+
+    @ViewBuilder private func iconGlow(_ kind: String, glow: Color) -> some View {
+        if kind == "bar" {
+            Capsule().fill(glow).frame(width: 36, height: 14).blur(radius: 4)
+        } else {
+            Circle().fill(glow).frame(width: 26, height: 26).blur(radius: 4)
+        }
+    }
+
+    @ViewBuilder private func fixtureGlyph(_ kind: String, glow: Color, selected: Bool) -> some View {
+        let stroke = selected ? ConsoleTheme.back : Color.white
+        switch kind {
+        case "bar":
+            RoundedRectangle(cornerRadius: 2).fill(Color(white: 0.85)).frame(width: 34, height: 8)
+                .overlay(RoundedRectangle(cornerRadius: 2).fill(glow).padding(1))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(stroke, lineWidth: selected ? 2 : 1))
+        case "bulb":
+            RoundedRectangle(cornerRadius: 2).stroke(stroke, lineWidth: 1.5).frame(width: 12, height: 12)
+                .background(RoundedRectangle(cornerRadius: 2).fill(glow.opacity(0.8)))
+        case "fog":
+            Circle().stroke(stroke, lineWidth: 1).frame(width: 16, height: 16)
+                .overlay(Circle().fill(glow).padding(3))
+        case "pendant":
+            Circle().stroke(stroke, lineWidth: selected ? 2 : 1.5).frame(width: 16, height: 16)
+                .overlay(Circle().fill(Color.white).frame(width: 5, height: 5))
+                .background(Circle().fill(glow.opacity(0.7)))
+        default:
+            Circle().fill(Color(white: 0.82)).frame(width: 16, height: 16)
+                .overlay(Circle().fill(glow).padding(3))
+                .overlay(Circle().stroke(stroke, lineWidth: selected ? 2 : 1))
+                .overlay(Rectangle().fill(stroke).frame(width: 1.5, height: 8).offset(y: -6))
+        }
     }
 
     private func plotMark(_ mark: PlotArtwork, in size: CGSize) -> some View {
@@ -223,36 +279,91 @@ struct ConsoleShell: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Presets")
                 .font(.headline)
-                .padding(10)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+            TextField("Search", text: $presetQuery)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 10)
+            Toggle("Selected fixtures", isOn: $presetSelectionOnly)
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .disabled(session.selectedFixtureIDs.isEmpty)
             ScrollView {
-                let folders = Dictionary(grouping: session.show.presets) { $0.folder ?? "Looks" }
-                ForEach(folders.keys.sorted(), id: \.self) { folder in
-                    DisclosureGroup(folder) {
-                        ForEach(folders[folder] ?? [], id: \.id) { preset in
-                            Button(preset.name) { session.applyPreset(preset.id) }
-                                .buttonStyle(.plain)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 2)
-                                .onDrag { NSItemProvider(object: "preset:\(preset.id)" as NSString) }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                }
+                PresetFolderList(folders: presetFolders, depth: 0)
             }
         }
-        .background(Color(red: 0.11, green: 0.13, blue: 0.18))
+        .background(Color(red: 0.16, green: 0.20, blue: 0.28))
+    }
+
+    private var filteredPresets: [Preset] {
+        session.show.presets.filter { preset in
+            let query = presetQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !query.isEmpty {
+                let haystack = "\(preset.folder ?? "") \(preset.name)".lowercased()
+                if !haystack.contains(query) { return false }
+            }
+            if presetSelectionOnly && !session.selectedFixtureIDs.isEmpty {
+                let touches = preset.fixtureValues.keys.contains { session.selectedFixtureIDs.contains($0) }
+                if !touches { return false }
+            }
+            return true
+        }
+    }
+
+    private var presetFolders: [PresetFolder] {
+        var root = PresetFolder(name: "", presets: [], children: [])
+        for preset in filteredPresets.sorted(by: { $0.name < $1.name }) {
+            let parts = (preset.folder ?? "Looks").components(separatedBy: " / ").filter { !$0.isEmpty }
+            insert(preset, parts: parts, into: &root)
+        }
+        return root.children.sorted { $0.name < $1.name }
+    }
+
+    private func insert(_ preset: Preset, parts: [String], into folder: inout PresetFolder) {
+        guard let head = parts.first else {
+            folder.presets.append(preset)
+            return
+        }
+        if let index = folder.children.firstIndex(where: { $0.name == head }) {
+            insert(preset, parts: Array(parts.dropFirst()), into: &folder.children[index])
+        } else {
+            var child = PresetFolder(name: head, presets: [], children: [])
+            insert(preset, parts: Array(parts.dropFirst()), into: &child)
+            folder.children.append(child)
+        }
+    }
+
+    private var modeBar: some View {
+        HStack {
+            Spacer()
+            HStack(spacing: 0) {
+                modeTab("Design", selected: session.mode == .design && !showLists) { session.mode = .design; showLists = false }
+                modeTab("Live", selected: session.mode == .live && !showLists) { session.mode = .live; showLists = false }
+                modeTab("Lists", selected: showLists) { showLists = true }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.08))
+            .clipShape(Capsule())
+            Spacer()
+        }
+        .padding(.vertical, 6)
+        .background(Color(red: 0.07, green: 0.09, blue: 0.13))
+    }
+
+    private func modeTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.callout.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            .background(selected ? Color.white : Color.clear)
+            .foregroundStyle(selected ? Color.black : Color.white.opacity(0.8))
+            .clipShape(Capsule())
     }
 
     private var bottom: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("Design") { session.mode = .design; showLists = false }
-                    .buttonStyle(ConsoleChipStyle(selected: session.mode == .design && !showLists))
-                Button("Live") { session.mode = .live; showLists = false }
-                    .buttonStyle(ConsoleChipStyle(selected: session.mode == .live && !showLists))
-                Button("Lists") { showLists = true }
-                    .buttonStyle(ConsoleChipStyle(selected: showLists))
                 Spacer()
                 if session.mode == .live && !showLists {
                     Button(editingBoard ? "Done" : "Edit") { editingBoard.toggle() }
@@ -317,7 +428,7 @@ struct ConsoleShell: View {
         HStack(alignment: .top, spacing: 4) {
             propertyDot(attribute)
             ConsoleFader(title: title, value: Binding(
-                get: { session.level(attribute: attribute) },
+                get: { session.overrideLevel(attribute) ?? 0 },
                 set: { session.setLevel(attribute: attribute, value: $0) }
             ), resetValue: 0, height: 180)
         }
@@ -342,13 +453,35 @@ struct ConsoleShell: View {
                 propertyDot("red")
                 Text("Color").font(.caption.weight(.semibold))
             }
-            ColorRing(red: session.level(attribute: "red"), green: session.level(attribute: "green"), blue: session.level(attribute: "blue")) { red, green, blue in
+            ColorRing(red: session.overrideLevel("red") ?? 0, green: session.overrideLevel("green") ?? 0, blue: session.overrideLevel("blue") ?? 0) { red, green, blue in
                 if attributes.contains("red") { session.setLevel(attribute: "red", value: red) }
                 if attributes.contains("green") { session.setLevel(attribute: "green", value: green) }
                 if attributes.contains("blue") { session.setLevel(attribute: "blue", value: blue) }
             }
             .frame(width: 150, height: 150)
             if attributes.contains("white") { thin("White", "white") }
+            HStack(spacing: 4) {
+                ForEach(session.show.settings.colorFavorites, id: \.self) { hex in
+                    Button {
+                        let bytes = hexColor(hex)
+                        session.setLevel(attribute: "red", value: bytes.0)
+                        session.setLevel(attribute: "green", value: bytes.1)
+                        session.setLevel(attribute: "blue", value: bytes.2)
+                    } label: {
+                        Circle().fill(Color(hex: hex)).frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Button("Save color") {
+                let red = Int((session.overrideLevel("red") ?? 0) * 255)
+                let green = Int((session.overrideLevel("green") ?? 0) * 255)
+                let blue = Int((session.overrideLevel("blue") ?? 0) * 255)
+                session.rememberColor(String(format: "%02x%02x%02x", red, green, blue))
+            }
+            .font(.caption2)
+            Button("Fan dimmer across the selection") { session.fan("dimmer") }
+                .font(.caption2)
         }
     }
 
@@ -381,7 +514,7 @@ struct ConsoleShell: View {
         HStack {
             Text(title).font(.caption2).frame(width: 44, alignment: .leading)
             Slider(value: Binding(
-                get: { session.level(attribute: attribute) },
+                get: { session.overrideLevel(attribute) ?? 0 },
                 set: { session.setLevel(attribute: attribute, value: $0) }
             ), in: 0...1)
         }
@@ -477,6 +610,7 @@ struct ConsoleShell: View {
                         Button("Button") { session.addLiveControl(name: "Button", kind: "button", presetID: nil, x: 24, y: 24) }
                         Button("Fader") { session.addLiveControl(name: "Fader", kind: "fader", presetID: nil, x: 160, y: 24) }
                         Button("Frame") { addEmptyFrame() }
+                        Button("Label") { addLabel() }
                         Button("Duplicate") { if let id = selectedFrameID { session.duplicateLiveFrame(id) } }
                         Button("Delete") { if let id = selectedFrameID { session.deleteLiveFrame(id); selectedFrameID = nil } }
                         Button("Pages") { showPages = true }
@@ -562,13 +696,24 @@ struct ConsoleShell: View {
         let height = max(8, frame.height)
         return Group {
             if frame.kind == "frame" {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.white.opacity(0.22), lineWidth: 1)
-                    .background(Color.white.opacity(0.03))
-                    .overlay(alignment: .topLeading) {
-                        Text(frame.title).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.top, 4)
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                        .background(Color.white.opacity(0.03))
+                        .overlay(alignment: .topLeading) {
+                            Text(frame.title).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.top, 4)
+                        }
+                        .allowsHitTesting(false)
+                    if !editingBoard {
+                        HStack(spacing: 2) {
+                            Button("‹") { step(frame, -1) }
+                            Button("›") { step(frame, 1) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.bold))
+                        .padding(4)
                     }
-                    .allowsHitTesting(false)
+                }
             } else if frame.kind == "label" {
                 Text(frame.title)
                     .font(.caption2)
@@ -710,6 +855,38 @@ struct ConsoleShell: View {
         }
     }
 
+    private func addLabel() {
+        guard let pageID = session.currentPage?.id else { return }
+        session.edit { show in
+            guard let page = show.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            let id = FixtureMath.uniqueID("label", taken: Set(show.pages.flatMap(\.frames).map(\.id)))
+            show.pages[page].frames.append(LiveFrame(id: id, title: "Label", kind: "label", x: 24, y: 24, width: 160, height: 24))
+        }
+    }
+
+    private func shrinkWrap(_ frame: LiveFrame) {
+        let children = shownFrames.filter { $0.section == frame.title && $0.kind != "frame" }
+        guard let minX = children.map(\.x).min(), let minY = children.map(\.y).min(),
+              let maxX = children.map({ $0.x + $0.width }).max(),
+              let maxY = children.map({ $0.y + $0.height }).max() else { return }
+        session.updateLiveFrame(frame.id) { item, _ in
+            item.x = minX - 8
+            item.y = minY - 22
+            item.width = maxX - minX + 16
+            item.height = maxY - minY + 30
+        }
+    }
+
+    private func step(_ frame: LiveFrame, _ direction: Int) {
+        let buttons = shownFrames.filter { $0.section == frame.title && $0.playbackID != nil }.sorted { $0.x < $1.x }
+        guard !buttons.isEmpty else { return }
+        let active = buttons.firstIndex { button in
+            session.snapshot?.playbacks.first { $0.id == button.playbackID }?.active == true
+        } ?? -1
+        let next = buttons[min(buttons.count - 1, max(0, active + direction))]
+        if let id = next.playbackID { session.press(id, down: true) }
+    }
+
     private func addEmptyFrame() {
         guard let pageID = session.currentPage?.id else { return }
         session.edit { show in
@@ -759,6 +936,14 @@ struct ConsoleShell: View {
                     get: { frame.priority },
                     set: { value in session.updateLiveFrame(frame.id) { item, _ in item.priority = value } }
                 ), in: 1...20)
+                Toggle("Always active", isOn: Binding(
+                    get: { frame.alwaysOneActive },
+                    set: { value in session.updateLiveFrame(frame.id) { item, _ in item.alwaysOneActive = value } }
+                ))
+                if frame.kind == "frame" {
+                    Button("Shrink wrap") { shrinkWrap(frame) }
+                    Button("Step next") { step(frame, 1) }
+                }
                 TextField("Color", text: Binding(
                     get: { frame.color },
                     set: { value in session.updateLiveFrame(frame.id) { item, _ in item.color = value } }
@@ -811,6 +996,10 @@ struct ConsoleShell: View {
                     Button("Delete") { session.deletePage(page.id) }
                 }
             }
+            Toggle("Forget cues when leaving a page", isOn: Binding(
+                get: { session.show.settings.clearCuesOnPageChange },
+                set: { value in session.edit { $0.settings.clearCuesOnPageChange = value } }
+            ))
             Button("Add page") { session.addPage(named: "New page") }
             Button("Done") { showPages = false }
         }
@@ -847,6 +1036,67 @@ struct ConsoleShell: View {
         return true
     }
 
+}
+
+struct PresetFolder {
+    var name: String
+    var presets: [Preset]
+    var children: [PresetFolder]
+}
+
+private struct PresetFolderList: View {
+    @EnvironmentObject private var session: ShowSession
+    var folders: [PresetFolder]
+    var depth: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(folders, id: \.name) { folder in
+                DisclosureGroup(folder.name) {
+                    PresetFolderList(folders: folder.children.sorted { $0.name < $1.name }, depth: depth + 1)
+                    ForEach(folder.presets, id: \.id) { preset in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(presetSwatch(preset))
+                                .frame(width: 10, height: 10)
+                                .overlay(Circle().stroke(session.paletteIsActive(preset.id) ? Color.white : Color.clear, lineWidth: 1))
+                            Text(preset.name)
+                                .font(.caption)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                        .onTapGesture { session.applyPreset(preset.id) }
+                        .onDrag { NSItemProvider(object: "preset:\(preset.id)" as NSString) }
+                    }
+                }
+                .padding(.leading, CGFloat(depth) * 8)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private func presetSwatch(_ preset: Preset) -> Color {
+    for values in preset.fixtureValues.values {
+        let red = values["red"]?.value ?? values["color"]?.value
+        let green = values["green"]?.value ?? 0
+        let blue = values["blue"]?.value ?? 0
+        if red != nil || values["green"] != nil || values["blue"] != nil {
+            return Color(red: red ?? 0, green: green, blue: blue)
+        }
+        if let dimmer = values["dimmer"]?.value {
+            return Color(white: dimmer)
+        }
+    }
+    return Color.white.opacity(0.35)
+}
+
+private func hexColor(_ hex: String) -> (Double, Double, Double) {
+    var value: UInt64 = 0
+    Scanner(string: hex).scanHexInt64(&value)
+    return (Double((value >> 16) & 0xff) / 255, Double((value >> 8) & 0xff) / 255, Double(value & 0xff) / 255)
 }
 
 private struct ColorRing: View {

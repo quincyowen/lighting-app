@@ -862,6 +862,43 @@ final class ShowSession: ObservableObject {
     }
 
     func applyPreset(_ id: String) {
+        guard !locked else { return }
+        host.activatePalette(id)
+        publishNow()
+        status = host.paletteIsActive(id) ? "Palette on" : "Palette off"
+    }
+
+    func paletteIsActive(_ id: String) -> Bool {
+        host.paletteIsActive(id)
+    }
+
+    func overrideLevel(_ attribute: String) -> Double? {
+        guard let id = selectedFixtureIDs.sorted().first else { return nil }
+        return host.overrideValue(fixture: id, attribute: attribute)
+    }
+
+    func fan(_ attribute: String) {
+        let ids = show.fixtures.map(\.id).filter { selectedFixtureIDs.contains($0) }
+        guard ids.count >= 2 else { return }
+        for (index, id) in ids.enumerated() {
+            let spread = Double(index) / Double(ids.count - 1)
+            host.setProgrammer(fixtures: [id], attribute: attribute, value: spread)
+        }
+        publishNow()
+    }
+
+    func rememberColor(_ hex: String) {
+        edit { show in
+            if !show.settings.colorFavorites.contains(hex) {
+                show.settings.colorFavorites.append(hex)
+            }
+            if show.settings.colorFavorites.count > 16 {
+                show.settings.colorFavorites.removeFirst(show.settings.colorFavorites.count - 16)
+            }
+        }
+    }
+
+    func applyPresetValues(_ id: String) {
         guard !locked, let preset = show.presets.first(where: { $0.id == id }) else { return }
         var resolved: [String: [String: CueCell]] = [:]
         let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
@@ -1550,13 +1587,19 @@ final class ShowSession: ObservableObject {
                 button: kind == "flash" ? .flash : .toggle
             ))
             let frameID = FixtureMath.uniqueID("btn", taken: Set(show.pages.flatMap(\.frames).map(\.id)))
+            let width = kind == "fader" ? 54.0 : 120.0
+            let height = kind == "fader" ? 160.0 : 36.0
+            let occupied = show.pages[pageIndex].frames.filter { $0.kind != "frame" }.map {
+                (x: $0.x, y: $0.y, width: $0.width, height: $0.height)
+            }
+            let spot = LiveBoardMath.place(x: x, y: y, width: width, height: height, occupied: occupied)
             show.pages[pageIndex].frames.append(LiveFrame(
                 id: frameID,
                 title: title,
                 kind: kind,
                 playbackID: playbackID,
-                x: LiveBoardMath.snap(x),
-                y: LiveBoardMath.snap(y),
+                x: spot.0,
+                y: spot.1,
                 width: kind == "fader" ? 54 : 120,
                 height: kind == "fader" ? 160 : 36,
                 color: "3d6b4f"
@@ -1570,10 +1613,18 @@ final class ShowSession: ObservableObject {
         edit { show in
             for page in show.pages.indices {
                 guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
-                show.pages[page].frames[index].x = LiveBoardMath.snap(x)
-                show.pages[page].frames[index].y = LiveBoardMath.snap(y)
+                let neighbors = show.pages[page].frames.filter { $0.id != id && $0.kind != "frame" }
+                show.pages[page].frames[index].x = snapGuide(x, guides: neighbors.map(\.x) + neighbors.map { $0.x + $0.width })
+                show.pages[page].frames[index].y = snapGuide(y, guides: neighbors.map(\.y) + neighbors.map { $0.y + $0.height })
             }
         }
+    }
+
+    private func snapGuide(_ value: Double, guides: [Double]) -> Double {
+        if let guide = guides.min(by: { abs($0 - value) < abs($1 - value) }), abs(guide - value) <= 6 {
+            return guide
+        }
+        return LiveBoardMath.snap(value)
     }
 
     func resizeLiveFrame(_ id: String, width: Double, height: Double) {

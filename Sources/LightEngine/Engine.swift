@@ -210,6 +210,49 @@ public final class Engine {
         render()
     }
 
+    /// Puts a preset on the palette layer, above cues and under Design overrides.
+    public func activatePalette(_ id: String) throws {
+        guard let preset = show.presets.first(where: { $0.id == id }) else {
+            throw LightError("Unknown preset \(id)")
+        }
+        if livePresets[id] != nil {
+            livePresets.removeValue(forKey: id)
+            render()
+            return
+        }
+        let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
+        var written: [FixtureAttribute: Double] = [:]
+        func write(fixture: String, attribute: String, value: Double) {
+            let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+            guard index.slots[key] != nil else { return }
+            written[key] = clamp01(value)
+        }
+        for (groupID, attributes) in preset.groupValues {
+            guard let group = lookup[groupID] else { continue }
+            for member in GroupMath.orderedMembers(group, groups: lookup) {
+                for (attribute, cell) in attributes where !cell.release {
+                    write(fixture: member, attribute: attribute, value: cell.value)
+                }
+            }
+        }
+        for (fixtureID, attributes) in preset.fixtureValues {
+            for (attribute, cell) in attributes where !cell.release {
+                write(fixture: fixtureID, attribute: attribute, value: cell.value)
+            }
+        }
+        if let group = preset.exclusiveGroup {
+            for other in show.presets where other.id != preset.id && other.exclusiveGroup == group {
+                livePresets.removeValue(forKey: other.id)
+            }
+        }
+        livePresets[id] = written
+        render()
+    }
+
+    public func paletteIsActive(_ id: String) -> Bool {
+        livePresets[id] != nil
+    }
+
     public func setEffectRunning(_ id: String, _ on: Bool) {
         if on {
             let effect = show.cues.lazy.flatMap(\.effects).first { $0.id == id }
@@ -323,8 +366,9 @@ public final class Engine {
         let playback = try requirePlayback(id)
         if down {
             if playback.button == .toggle, keepsOneButton(id) { return }
+            let fade = playback.cueIDs.first.flatMap { index.cues[$0]?.fadeIn } ?? 0
             for sibling in LiveBoardMath.siblings(of: id, in: tiles(on: currentPage)) {
-                beginRelease(sibling)
+                beginRelease(sibling, duration: fade)
             }
         }
         switch playback.button {
@@ -398,7 +442,8 @@ public final class Engine {
             for playbackID in leaving {
                 beginRelease(playbackID)
             }
-            for playbackID in pageMemory[id] ?? [] {
+            let remembered = show.settings.clearCuesOnPageChange ? [] : (pageMemory[id] ?? [])
+            for playbackID in remembered {
                 guard let playback = index.playbacks[playbackID] else { continue }
                 let cueIndex = runtimes[playbackID]?.cueIndex ?? 0
                 try beginCue(playback, index: cueIndex, instant: false)

@@ -40,6 +40,56 @@ public enum LiveBoardMath {
         return (value / grid).rounded() * grid
     }
 
+    /// A free grid cell at the drop point, or the nearest cell that does not cover an existing button.
+    public static func place(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        occupied: [(x: Double, y: Double, width: Double, height: Double)]
+    ) -> (Double, Double) {
+        func hits(_ left: Double, _ top: Double) -> Bool {
+            occupied.contains { other in
+                left < other.x + other.width - 0.5
+                    && left + width > other.x + 0.5
+                    && top < other.y + other.height - 0.5
+                    && top + height > other.y + 0.5
+            }
+        }
+        let originX = snap(x)
+        let originY = snap(y)
+        if !hits(originX, originY) { return (originX, originY) }
+        for ring in 1...40 {
+            for step in -ring...ring {
+                let tries = [
+                    (originX + Double(step) * grid, originY + Double(ring) * grid),
+                    (originX + Double(step) * grid, originY - Double(ring) * grid),
+                    (originX + Double(ring) * grid, originY + Double(step) * grid),
+                    (originX - Double(ring) * grid, originY + Double(step) * grid),
+                ]
+                if let open = tries.first(where: { !hits($0.0, $0.1) }) { return open }
+            }
+        }
+        return (originX, originY)
+    }
+
+    /// Pushes labels that would sit on the same spot onto the next free line.
+    public static func labelNudges(_ points: [(id: String, x: Double, y: Double)], spacing: Double = 22) -> [String: Double] {
+        var used: [(x: Double, y: Double)] = []
+        var result: [String: Double] = [:]
+        for point in points.sorted(by: { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }) {
+            var nudge = 0.0
+            var tries = 0
+            while used.contains(where: { abs($0.x - point.x) < spacing && abs($0.y - (point.y + nudge)) < 11 }), tries < 8 {
+                nudge += 12
+                tries += 1
+            }
+            used.append((point.x, point.y + nudge))
+            result[point.id] = nudge
+        }
+        return result
+    }
+
     /// Page priority outranks frame priority, which outranks button priority.
     public static func rank(page: Int, frame: Int, button: Int) -> Int {
         min(999_999, max(1, page * 10_000 + frame * 100 + button))

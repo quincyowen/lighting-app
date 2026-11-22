@@ -2,6 +2,26 @@ import XCTest
 @testable import LightEngine
 
 final class LiveBoardTests: XCTestCase {
+    func testADropDoesNotCoverAnExistingButton() {
+        let spot = LiveBoardMath.place(x: 4, y: 4, width: 120, height: 36, occupied: [
+            (x: 0, y: 0, width: 120, height: 36),
+        ])
+        let dropped = (spot.0, spot.1, 120.0, 36.0)
+        let existing = (0.0, 0.0, 120.0, 36.0)
+        let overlaps = dropped.0 < existing.0 + existing.2 && dropped.0 + dropped.2 > existing.0
+            && dropped.1 < existing.1 + existing.3 && dropped.1 + dropped.3 > existing.1
+        XCTAssertFalse(overlaps)
+    }
+
+    func testCrowdedLabelsMoveToTheNextLine() {
+        let nudges = LiveBoardMath.labelNudges([
+            (id: "a", x: 10, y: 10),
+            (id: "b", x: 14, y: 12),
+        ])
+        XCTAssertEqual(nudges["a"], 0)
+        XCTAssertGreaterThan(nudges["b"] ?? 0, 0)
+    }
+
     func testEditGridSnapsToEightPoints() {
         XCTAssertEqual(LiveBoardMath.snap(13), 16)
         XCTAssertEqual(LiveBoardMath.snap(12), 16)

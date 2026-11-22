@@ -21,10 +21,11 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Inspector: name, Toggle / Flash / Fader, priority, color, fade time, and which preset is assigned. [UG p.204–205]
 - [done] Pages: add, rename, reorder, set priority, delete. [UG p.177–178]
 - [done] Undo and redo (Show menu) cover these edits. [UG p.44]
-- [done] Drag a preset from the palette onto the page to create a button. Drop it on a fader to assign that preset. [UG p.181]
+- [done] Drag a preset from the palette onto the page to create a button on a free grid cell, not on top of another button. Drop it on a fader to assign that preset. [UG p.181]
 - [partial] Touching buttons in the same frame are one exclusive group. The grid snap keeps shared edges touching. [UG p.184–185]
-- [missing] Background smart guides, text labels from the + T tool, shrink-wrap, and step arrows on frames. [UG p.182–186]
-- [missing] Always-active is stored and honored, but the inspector does not yet show the checkbox. [UG p.205]
+- [done] Text label tool, shrink-wrap, and previous/next arrows on frames. [UG p.182–186]
+- [partial] Smart guides: a nearby button edge wins over the grid when it is within 6 points. [UG p.184]
+- [done] Always-active checkbox in the inspector. [UG p.205]
 
 ## Live board — playback rules [UG p.177–179, p.215–216, p.223–224]
 
@@ -32,8 +33,8 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Separate buttons stack by page, then frame, then button priority. A tie goes to the latest press. [UG p.223–224]
 - [done] Design overrides beat palette presets, and presets beat cues. [UG p.223]
 - [done] Toggle and Flash. [UG p.204, p.215]
-- [partial] Attached buttons release together. The crossfade uses each cue's fade, not one shared curve. [UG p.185, p.209]
-- [missing] "Deactivate cues before switching pages" setting. [UG p.178]
+- [done] Attached buttons release together using the incoming cue's fade time. [UG p.185, p.209]
+- [done] "Forget cues when leaving a page" in the page manager. [UG p.178]
 - [deferred] Live Triggers / ProPresenter: channel 16, page-scoped notes, program change, cue-list CC. [UG p.294–299]
 
 ## Design view [UG p.71–123]
@@ -43,17 +44,18 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] A dot by a property shows an override. Blue means every selected fixture, gray means some. Click the dot to clear it. [UG p.80]
 - [done] Save preset from Design stores the current overrides. [UG p.125]
 - [partial] Position pad, shutter Open/Closed/Strobe/Pulse, and a numbered gobo row. [UG p.87–99]
-- [missing] Gobo and color wheels drawn from the profile, favorites, fanning HUD, letter shortcuts, and absolute/relative apply. [UG p.87–123]
-- [missing] Design shows only overrides, not the live cue value. [UG p.80]
+- [partial] Color favorites, fan across the selection, and letter keys D C G P S Z F M select a property. Absolute is the default; fan is the spread. [UG p.87–123]
+- [done] Design faders show the override. An undefined property sits at zero even if a cue is lighting the fixture. [UG p.80]
 
 ## Preset palette [UG p.124–145]
 
-- [partial] Folder tree. Click applies the preset to the selection. Drag onto Live creates a button. [UG p.127, p.181]
-- [missing] Activate so the preset outputs above cues, edit/update, sequences, and mutually exclusive groups in the palette. [UG p.127–141]
+- [done] Nested collapsible folders, a color swatch on each preset, search, and a filter for the selected fixtures. [UG p.125, p.143]
+- [done] Clicking a preset activates it above cues and under Design. Click again to turn it off. [UG p.127, p.223]
+- [missing] Preset edit/update, sequence playback in the palette, and thumbnails beyond the color swatch. [UG p.128–141]
 
 ## Plot, patch, output, assign [UG p.52–70, p.237–266, p.277–293]
 
-- [partial] Stage and house plots, fixture shapes with color glow, vector artwork, storage count. [UG p.52–58]
+- [partial] Stage and house plots. Icons follow the profile: head, bar, pendant, bulb, or fog. Labels that would land on each other move to the next line. [UG p.52–58]
 - [missing] Plot edit mode, image artwork, beam calibration, fixture storage strip. [UG p.53–70]
 - [missing] Fixture manager grid, universe tabs, and profile editor. [UG p.237–252]
 - [partial] Art-Net and sACN settings, with a note that this show was saved for ESP Net. [UG p.253–262]
