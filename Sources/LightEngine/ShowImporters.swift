@@ -111,7 +111,8 @@ public enum ShowImport {
         case .lightkeyTable:
             return .fixture(try FixtureImport.lightkeyTable(data, id: id), ImportReport())
         case .lightkeyProject:
-            let (show, report) = try LightkeyProjectImport.read(data, library: library)
+            let stem = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
+            let (show, report) = try LightkeyProjectImport.read(data, library: library, name: stem)
             return .show(show, report)
         case .mvr:
             return .show(try MVRArchive.read(data), ImportReport(notes: [
@@ -168,7 +169,7 @@ public enum FixtureMatch {
 }
 
 enum LightkeyProjectImport {
-    static func read(_ data: Data, library: [FixtureType]) throws -> (Show, ImportReport) {
+    static func read(_ data: Data, library: [FixtureType], name: String? = nil) throws -> (Show, ImportReport) {
         var format = PropertyListSerialization.PropertyListFormat.xml
         let plist: Any
         do {
@@ -268,7 +269,7 @@ enum LightkeyProjectImport {
         }
 
         _ = library
-        let assembled = try assemble(graph: graph, top: top, profiles: profiles, notes: &notes, unmapped: &unmapped)
+        let assembled = try assemble(graph: graph, top: top, profiles: profiles, notes: &notes, unmapped: &unmapped, name: name)
         notes.insert("Imported \(assembled.show.fixtures.count) fixtures and \(assembled.show.pages.count) live pages. \(assembled.show.fixtures.filter { $0.layerID == "storage" }.count) fixtures are in storage, so they are not on the stage plot.", at: 0)
         if !unmapped.isEmpty { notes.append("Movement paths and native effects were kept as names. They do not play back yet.") }
         notes.append("Button colors are not stored in this Lightkey file, so each button is tinted from its frame.")
@@ -283,7 +284,7 @@ enum LightkeyProjectImport {
         var usesESP: Bool
     }
 
-    private static func assemble(graph: ArchiveGraph, top: [String: Any], profiles: [String: FixtureType], notes: inout [String], unmapped: inout [String]) throws -> Assembled {
+    private static func assemble(graph: ArchiveGraph, top: [String: Any], profiles: [String: FixtureType], notes: inout [String], unmapped: inout [String], name: String?) throws -> Assembled {
         let fixtureTypes = Array(profiles.values)
         var universeOf: [String: Int] = [:]
         var universeOutputs: [UniverseOutput] = []
@@ -529,7 +530,7 @@ enum LightkeyProjectImport {
         }
 
         let show = Show(
-            name: "Imported Lightkey show",
+            name: (name?.isEmpty == false ? name! : "Imported Lightkey show"),
             fixtureTypes: fixtureTypes.isEmpty ? [FixtureType(id: "dimmer", name: "Dimmer", modes: [FixtureMode(id: "default", name: "Default", channels: [ChannelDef(attribute: "dimmer", kind: .intensity)])])] : fixtureTypes,
             fixtures: fixtures,
             groups: groups,
@@ -639,6 +640,7 @@ enum LightkeyProjectImport {
                 if className.contains("Oval") { kind = "oval" }
                 else if className.contains("Spline") || className.contains("Line") { kind = "line" }
                 else if className.contains("Text") { kind = "text" }
+                else if className.contains("Image") { kind = "image" }
                 else if className.contains("Rect") { kind = "rect" }
                 else { continue }
                 let center = ArchiveGraph.point(graph.text(item["center"])) ?? (0, 0)
@@ -650,7 +652,7 @@ enum LightkeyProjectImport {
                     y: center.1,
                     width: size.0,
                     height: size.1,
-                    title: graph.string(item["string"]) ?? graph.string(item["text"])
+                    title: graph.string(item["artworkIdentifier"]) ?? graph.string(item["string"]) ?? graph.string(item["text"])
                 ))
             }
         }

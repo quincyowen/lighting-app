@@ -73,19 +73,39 @@ public enum LiveBoardMath {
         return (originX, originY)
     }
 
-    /// Pushes labels that would sit on the same spot onto the next free line.
-    public static func labelNudges(_ points: [(id: String, x: Double, y: Double)], spacing: Double = 22) -> [String: Double] {
-        var used: [(x: Double, y: Double)] = []
-        var result: [String: Double] = [:]
-        for point in points.sorted(by: { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }) {
-            var nudge = 0.0
-            var tries = 0
-            while used.contains(where: { abs($0.x - point.x) < spacing && abs($0.y - (point.y + nudge)) < 11 }), tries < 8 {
-                nudge += 12
-                tries += 1
+    /// Moves each name tag so its box does not cover another tag or another fixture.
+    public static func labelOffsets(
+        _ points: [(id: String, x: Double, y: Double)],
+        labelWidth: Double = 34,
+        labelHeight: Double = 12
+    ) -> [String: (Double, Double)] {
+        let shifts: [(Double, Double)] = [
+            (0, 14), (0, -18), (22, 0), (-22, 0), (22, 14), (-22, 14),
+            (0, 28), (36, -10), (-36, -10), (0, -32), (22, -18), (-22, -18),
+        ]
+        var placed: [(x: Double, y: Double, w: Double, h: Double)] = []
+        var result: [String: (Double, Double)] = [:]
+        let ordered = points.sorted { lhs, rhs in
+            if abs(lhs.y - rhs.y) > 4 { return lhs.y < rhs.y }
+            return lhs.x < rhs.x
+        }
+        for point in ordered {
+            var chosen = shifts[0]
+            for shift in shifts {
+                let rect = (x: point.x + shift.0 - labelWidth / 2, y: point.y + shift.1, w: labelWidth, h: labelHeight)
+                let hitsLabel = placed.contains { other in
+                    rect.x < other.x + other.w && rect.x + rect.w > other.x && rect.y < other.y + other.h && rect.y + rect.h > other.y
+                }
+                let hitsFixture = points.contains { other in
+                    other.id != point.id && abs(other.x - (point.x + shift.0)) < 16 && abs(other.y - (point.y + shift.1 + 4)) < 10
+                }
+                if !hitsLabel && !hitsFixture {
+                    chosen = shift
+                    break
+                }
             }
-            used.append((point.x, point.y + nudge))
-            result[point.id] = nudge
+            placed.append((x: point.x + chosen.0 - labelWidth / 2, y: point.y + chosen.1, w: labelWidth, h: labelHeight))
+            result[point.id] = chosen
         }
         return result
     }

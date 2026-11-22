@@ -9,7 +9,7 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Group masters are the same fader, one per group, under Advanced. They scale intensity and do not cover a Design override. [MA3 group master; UG frame modifier p.205]
 - [done] A selected frame has a modifier fader of the same size. It scales the intensity of the cues in that frame. [UG p.205–208]
 - [partial] Fader buttons on the page scale that cue's intensity. Non-fadeable properties do not yet flip at 50% on these faders. [UG p.204, p.216]
-- [missing] Modifier icons on the button itself, press-drag to change, dot when non-neutral. [UG p.217]
+- [done] A modifier dot on each button. Drag it to scale that cue. It turns solid when it is not neutral. [UG p.217]
 
 ## Live board — edit mode [UG p.180–189]
 
@@ -24,7 +24,7 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Drag a preset from the palette onto the page to create a button on a free grid cell, not on top of another button. Drop it on a fader to assign that preset. [UG p.181]
 - [partial] Touching buttons in the same frame are one exclusive group. The grid snap keeps shared edges touching. [UG p.184–185]
 - [done] Text label tool, shrink-wrap, and previous/next arrows on frames. [UG p.182–186]
-- [partial] Smart guides: a nearby button edge wins over the grid when it is within 6 points. [UG p.184]
+- [done] Yellow guide lines follow a button while it is dragged, and a nearby edge wins over the grid within 6 points. [UG p.184]
 - [done] Always-active checkbox in the inspector. [UG p.205]
 
 ## Live board — playback rules [UG p.177–179, p.215–216, p.223–224]
@@ -43,7 +43,7 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Color is a ring: angle is hue, distance from the center is saturation. [UG p.83–86]
 - [done] A dot by a property shows an override. Blue means every selected fixture, gray means some. Click the dot to clear it. [UG p.80]
 - [done] Save preset from Design stores the current overrides. [UG p.125]
-- [partial] Position pad, shutter Open/Closed/Strobe/Pulse, and a numbered gobo row. [UG p.87–99]
+- [partial] Position pad, shutter Open/Closed/Strobe/Pulse, and a gobo wheel of eight slots. [UG p.87–99]
 - [partial] Color favorites, fan across the selection, and letter keys D C G P S Z F M select a property. Absolute is the default; fan is the spread. [UG p.87–123]
 - [done] Design faders show the override. An undefined property sits at zero even if a cue is lighting the fixture. [UG p.80]
 
@@ -55,8 +55,8 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 
 ## Plot, patch, output, assign [UG p.52–70, p.237–266, p.277–293]
 
-- [partial] Stage and house plots. Icons follow the profile: head, bar, pendant, bulb, or fog. Labels that would land on each other move to the next line. [UG p.52–58]
-- [missing] Plot edit mode, image artwork, beam calibration, fixture storage strip. [UG p.53–70]
+- [partial] Stage and house plots. Icons follow the profile. Name tags move off each other and off neighboring fixtures. Beams draw in the live color and intensity. Built-in artwork templates (audience, band, mic stands) are drawn as figures. [UG p.52–58]
+- [missing] Plot edit mode, beam calibration, and the fixture storage strip. Embedded photos are template ids, not image files, so the figures stand in for them. [UG p.53–70]
 - [missing] Fixture manager grid, universe tabs, and profile editor. [UG p.237–252]
 - [partial] Art-Net and sACN settings, with a note that this show was saved for ESP Net. [UG p.253–262]
 - [partial] Right-click Assign Control learns a key, MIDI note, or OSC address. [UG p.279–280]

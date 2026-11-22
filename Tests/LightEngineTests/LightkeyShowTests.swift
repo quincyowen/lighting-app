@@ -36,7 +36,9 @@ final class LightkeyShowTests: XCTestCase {
             XCTFail("expected a show")
             return
         }
+        XCTAssertEqual(show.name, "2002")
         XCTAssertEqual(show.fixtures.count, 59)
+        XCTAssertGreaterThan(show.scene?.artwork?.filter { $0.kind == "image" }.count ?? 0, 0)
         XCTAssertEqual(show.fixtures.first { $0.name == "C1" }?.address, 1)
         XCTAssertEqual(show.fixtures.first { $0.name == "MH1" }?.address, 312)
         XCTAssertNotNil(show.fixtures.first { $0.name == "MH1" }?.xMM)

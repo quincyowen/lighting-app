@@ -14,12 +14,13 @@ final class LiveBoardTests: XCTestCase {
     }
 
     func testCrowdedLabelsMoveToTheNextLine() {
-        let nudges = LiveBoardMath.labelNudges([
+        let offsets = LiveBoardMath.labelOffsets([
             (id: "a", x: 10, y: 10),
             (id: "b", x: 14, y: 12),
         ])
-        XCTAssertEqual(nudges["a"], 0)
-        XCTAssertGreaterThan(nudges["b"] ?? 0, 0)
+        let first = offsets["a"] ?? (0, 0)
+        let second = offsets["b"] ?? (0, 0)
+        XCTAssertFalse(first.0 == second.0 && first.1 == second.1)
     }
 
     func testEditGridSnapsToEightPoints() {

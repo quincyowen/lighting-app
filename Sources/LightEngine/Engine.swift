@@ -959,6 +959,13 @@ public final class Engine {
             }
         }
         for page in show.pages where page.id == currentPage || page.frames.contains(where: \.pinned) {
+            for item in page.frames where item.kind != "frame" && item.kind != "label" {
+                let scale = frameLevelLive[item.id] ?? item.level
+                guard scale < 0.999, let playbackID = item.playbackID else { continue }
+                for key in Array(levels.keys) where index.isIntensity(key) && lastOwners[key] == playbackID {
+                    levels[key] = (levels[key] ?? 0) * scale
+                }
+            }
             for box in page.frames where box.kind == "frame" {
                 let scale = frameLevelLive[box.id] ?? box.level
                 guard scale < 0.999 else { continue }

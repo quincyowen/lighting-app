@@ -134,8 +134,17 @@ struct ConsoleShell: View {
         let glow = look?.display ?? Color.white.opacity(0.25)
         let kind = plotKind(fixture)
         let nudge = labelNudge(for: fixture, in: size)
+        let pan = (look?.pan ?? 0.5) - 0.5
+        let dimmer = look?.dimmer ?? 0
         return VStack(spacing: 1) {
             ZStack {
+                if dimmer > 0.03 {
+                    BeamCone()
+                        .fill(glow.opacity(0.35 + dimmer * 0.4))
+                        .frame(width: 18 + dimmer * 36, height: 28 + dimmer * 70)
+                        .offset(x: pan * 50, y: 24 + dimmer * 20)
+                        .allowsHitTesting(false)
+                }
                 iconGlow(kind, glow: glow)
                 fixtureGlyph(kind, glow: glow, selected: selected)
             }
@@ -145,7 +154,7 @@ struct ConsoleShell: View {
                 .padding(.horizontal, 3)
                 .background(selected ? ConsoleTheme.back.opacity(0.9) : Color.black.opacity(0.55))
                 .clipShape(RoundedRectangle(cornerRadius: 2))
-                .offset(y: nudge)
+                .offset(nudge)
         }
         .position(point)
         .onTapGesture { session.toggleFixture(fixture.id, exclusive: false) }
@@ -163,12 +172,13 @@ struct ConsoleShell: View {
         return "head"
     }
 
-    private func labelNudge(for fixture: Fixture, in size: CGSize) -> CGFloat {
+    private func labelNudge(for fixture: Fixture, in size: CGSize) -> CGSize {
         let points = visibleFixtures.map { item in
             let point = plotPoint(item.xMM, item.yMM, item.stageX, item.stageY, in: size)
             return (id: item.id, x: Double(point.x), y: Double(point.y))
         }
-        return CGFloat(LiveBoardMath.labelNudges(points)[fixture.id] ?? 0)
+        let offset = LiveBoardMath.labelOffsets(points)[fixture.id] ?? (0, 14)
+        return CGSize(width: offset.0, height: offset.1)
     }
 
     @ViewBuilder private func iconGlow(_ kind: String, glow: Color) -> some View {
@@ -210,7 +220,9 @@ struct ConsoleShell: View {
         let width = max(2, abs(mark.width) * span.x)
         let height = max(2, abs(mark.height) * span.y)
         return Group {
-            if mark.kind == "oval" {
+            if mark.kind == "image" {
+                PlotArtworkFigure(name: mark.title ?? "")
+            } else if mark.kind == "oval" {
                 Ellipse().stroke(Color.white.opacity(0.35), lineWidth: 1)
             } else if mark.kind == "line" {
                 Capsule().fill(Color.white.opacity(0.28))
@@ -565,12 +577,20 @@ struct ConsoleShell: View {
     private var goboRow: some View {
         VStack(alignment: .leading) {
             Text("Gobo").font(.caption.weight(.semibold))
-            HStack {
-                ForEach(0..<6, id: \.self) { slot in
-                    Button("\(slot + 1)") { session.setLevel(attribute: "gobo", value: Double(slot) / 5) }
-                        .buttonStyle(ConsoleChipStyle(selected: false))
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.35), lineWidth: 1).frame(width: 92, height: 92)
+                ForEach(0..<8, id: \.self) { slot in
+                    let angle = Double(slot) / 8 * 2 * Double.pi - Double.pi / 2
+                    Button("\(slot + 1)") { session.setLevel(attribute: "gobo", value: Double(slot) / 7) }
+                        .buttonStyle(.plain)
+                        .font(.caption2.weight(.bold))
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(abs((session.overrideLevel("gobo") ?? 0) * 7 - Double(slot)) < 0.5 ? Color.white : Color.white.opacity(0.15)))
+                        .foregroundStyle(abs((session.overrideLevel("gobo") ?? 0) * 7 - Double(slot)) < 0.5 ? Color.black : Color.white)
+                        .offset(x: CGFloat(cos(angle) * 36), y: CGFloat(sin(angle) * 36))
                 }
             }
+            .frame(width: 110, height: 110)
         }
     }
 
@@ -681,6 +701,18 @@ struct ConsoleShell: View {
                         y += LiveBoardMath.grid
                     }
                 }
+            }
+            if let draggingID, let frame = frames.first(where: { $0.id == draggingID }) {
+                let x = frame.x - originX + 8 + dragDelta.width
+                let y = frame.y - originY + 8 + dragDelta.height
+                Path { path in
+                    path.move(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x, y: 2000))
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: 2000, y: y))
+                }
+                .stroke(Color.yellow.opacity(0.7), lineWidth: 1)
+                .allowsHitTesting(false)
             }
             ForEach(frames) { frame in
                 liveItem(frame, originX: originX, originY: originY)
@@ -812,6 +844,17 @@ struct ConsoleShell: View {
             HStack {
                 Text(frame.title).font(.caption.weight(.bold)).lineLimit(2)
                 Spacer(minLength: 0)
+                Circle()
+                    .fill(frame.level < 0.99 ? Color.white : Color.white.opacity(0.35))
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().stroke(Color.black.opacity(0.4), lineWidth: 1))
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        let next = min(1, max(0, frame.level - value.translation.height / 80))
+                        session.setFrameLevel(frame.id, next, commit: false)
+                    }.onEnded { value in
+                        let next = min(1, max(0, frame.level - value.translation.height / 80))
+                        session.setFrameLevel(frame.id, next, commit: true)
+                    })
                 if let letter, !letter.isEmpty {
                     Text(letter.uppercased())
                         .font(.caption2.weight(.bold))
@@ -1097,6 +1140,54 @@ private func hexColor(_ hex: String) -> (Double, Double, Double) {
     var value: UInt64 = 0
     Scanner(string: hex).scanHexInt64(&value)
     return (Double((value >> 16) & 0xff) / 255, Double((value >> 8) & 0xff) / 255, Double(value & 0xff) / 255)
+}
+
+private struct BeamCone: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct PlotArtworkFigure: View {
+    var name: String
+
+    var body: some View {
+        let lower = name.lowercased()
+        Group {
+            if lower.contains("audience") {
+                AudienceRow()
+            } else if lower.contains("mic") {
+                Capsule().fill(Color.white.opacity(0.55)).frame(width: 4, height: 28)
+            } else {
+                PersonSilhouette()
+            }
+        }
+    }
+}
+
+private struct PersonSilhouette: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Circle().fill(Color.white.opacity(0.55)).frame(width: 10, height: 10)
+            Capsule().fill(Color.white.opacity(0.45)).frame(width: 16, height: 22)
+        }
+    }
+}
+
+private struct AudienceRow: View {
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<8, id: \.self) { _ in
+                PersonSilhouette().frame(width: 12)
+            }
+        }
+        .opacity(0.7)
+    }
 }
 
 private struct ColorRing: View {
