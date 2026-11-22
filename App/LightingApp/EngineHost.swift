@@ -364,7 +364,7 @@ final class EngineHost {
                 blue = min(1, blue + white)
             }
             let dimmerChannel = FixtureMath.channel(fixture, show: show, kind: .intensity, names: ["dimmer", "intensity"])
-            let dimmer = dimmerChannel.map { value($0.attribute) } ?? 1
+            let dimmer = dimmerChannel.map { value($0.attribute) } ?? 0
             let pan = FixtureMath.channel(fixture, show: show, kind: .position, names: ["pan"], fallback: false).map { value($0.attribute) } ?? 0.5
             let tilt = FixtureMath.channel(fixture, show: show, kind: .position, names: ["tilt"], fallback: false).map { value($0.attribute) } ?? 0.5
             let outlineAttribute = dimmerChannel?.attribute ?? redChannel?.attribute ?? channels.first(where: { !$0.gap })?.attribute

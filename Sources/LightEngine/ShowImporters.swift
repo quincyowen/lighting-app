@@ -264,7 +264,14 @@ enum LightkeyProjectImport {
                 unmapped.append("profile \(name) had no personalities; a dimmer was assumed")
             }
             let uuid = graph.uuidString(profile["UUID"]) ?? slug(name)
-            let type = FixtureType(id: slug(name).isEmpty ? uuid : slug(name), name: name, manufacturer: manufacturer, modes: modes, model: name)
+            let type = FixtureType(
+                id: slug(name).isEmpty ? uuid : slug(name),
+                name: name,
+                manufacturer: manufacturer,
+                modes: modes,
+                model: name,
+                wheels: profileWheels(personalities, graph: graph)
+            )
             profiles[uuid] = type
         }
 
@@ -719,6 +726,42 @@ enum LightkeyProjectImport {
             values[fixtureID] = cells
         }
         return values
+    }
+
+    private static func profileWheels(_ personalities: [[String: Any]], graph: ArchiveGraph) -> [FixtureWheel] {
+        var wheels: [FixtureWheel] = []
+        for personality in personalities {
+            for cap in graph.array(personality["capabilities"]) {
+                let className = graph.className(cap) ?? ""
+                if className.contains("Gobo") && !className.contains("Rotation"), !wheels.contains(where: { $0.name == "Gobo" }) {
+                    let slots = wheelSlots(cap, graph: graph)
+                    if !slots.isEmpty { wheels.append(FixtureWheel(name: "Gobo", slots: slots)) }
+                }
+                if className.contains("ColorWheel"), !wheels.contains(where: { $0.name == "Color" }) {
+                    let slots = wheelSlots(cap, graph: graph)
+                    if !slots.isEmpty { wheels.append(FixtureWheel(name: "Color", slots: slots)) }
+                }
+            }
+        }
+        return wheels
+    }
+
+    private static func wheelSlots(_ cap: [String: Any], graph: ArchiveGraph) -> [WheelSlot] {
+        var slots: [WheelSlot] = []
+        for setting in graph.array(cap["settings"]) {
+            let params = graph.dictionary(setting["params"])
+            if let identifier = graph.string(params["goboIdentifier"]) {
+                let raw = identifier.split(separator: ".").last.map(String.init) ?? identifier
+                slots.append(WheelSlot(name: raw.replacingOccurrences(of: "_", with: " ")))
+                continue
+            }
+            let color = (params["color"] as? [String: Any]) ?? graph.object(params["color"])
+            if let color, let bytes = (color["Cmps"] as? Data) ?? graph.data(color["Cmps"]), bytes.count >= 3 {
+                let hex = String(format: "%02x%02x%02x", bytes[0], bytes[1], bytes[2])
+                slots.append(WheelSlot(name: hex, color: hex))
+            }
+        }
+        return slots
     }
 
     private static func componentLabel(_ cap: [String: Any], graph: ArchiveGraph) -> String? {

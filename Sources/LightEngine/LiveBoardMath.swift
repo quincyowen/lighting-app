@@ -90,22 +90,29 @@ public enum LiveBoardMath {
             return lhs.x < rhs.x
         }
         for point in ordered {
-            var chosen = shifts[0]
+            var best = shifts[0]
+            var bestScore = Double.greatestFiniteMagnitude
             for shift in shifts {
                 let rect = (x: point.x + shift.0 - labelWidth / 2, y: point.y + shift.1, w: labelWidth, h: labelHeight)
-                let hitsLabel = placed.contains { other in
-                    rect.x < other.x + other.w && rect.x + rect.w > other.x && rect.y < other.y + other.h && rect.y + rect.h > other.y
+                var score = 0.0
+                for other in placed {
+                    let overlapX = min(rect.x + rect.w, other.x + other.w) - max(rect.x, other.x)
+                    let overlapY = min(rect.y + rect.h, other.y + other.h) - max(rect.y, other.y)
+                    if overlapX > 0 && overlapY > 0 { score += overlapX * overlapY }
                 }
-                let hitsFixture = points.contains { other in
-                    other.id != point.id && abs(other.x - (point.x + shift.0)) < 16 && abs(other.y - (point.y + shift.1 + 4)) < 10
+                for other in points where other.id != point.id {
+                    if abs(other.x - (point.x + shift.0)) < 14 && abs(other.y - (point.y + shift.1)) < 10 {
+                        score += 400
+                    }
                 }
-                if !hitsLabel && !hitsFixture {
-                    chosen = shift
-                    break
+                if score < bestScore {
+                    bestScore = score
+                    best = shift
+                    if score == 0 { break }
                 }
             }
-            placed.append((x: point.x + chosen.0 - labelWidth / 2, y: point.y + chosen.1, w: labelWidth, h: labelHeight))
-            result[point.id] = chosen
+            placed.append((x: point.x + best.0 - labelWidth / 2, y: point.y + best.1, w: labelWidth, h: labelHeight))
+            result[point.id] = best
         }
         return result
     }

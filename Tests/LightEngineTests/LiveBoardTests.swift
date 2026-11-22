@@ -21,6 +21,7 @@ final class LiveBoardTests: XCTestCase {
         let first = offsets["a"] ?? (0, 0)
         let second = offsets["b"] ?? (0, 0)
         XCTAssertFalse(first.0 == second.0 && first.1 == second.1)
+        XCTAssertEqual(Set(offsets.keys), ["a", "b"])
     }
 
     func testEditGridSnapsToEightPoints() {

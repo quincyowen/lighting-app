@@ -73,7 +73,13 @@ struct ConsoleShell: View {
                         plotMark(mark, in: geo.size)
                     }
                     ForEach(visibleFixtures, id: \.id) { fixture in
+                        plotBeam(fixture, in: geo.size)
+                    }
+                    ForEach(visibleFixtures, id: \.id) { fixture in
                         fixtureIcon(fixture, in: geo.size)
+                    }
+                    ForEach(visibleFixtures, id: \.id) { fixture in
+                        plotLabel(fixture, in: geo.size)
                     }
                     if let lasso {
                         Rectangle()
@@ -131,33 +137,49 @@ struct ConsoleShell: View {
         let point = plotPoint(fixture.xMM, fixture.yMM, fixture.stageX, fixture.stageY, in: size)
         let selected = session.selectedFixtureIDs.contains(fixture.id)
         let look = session.looks[fixture.id]
-        let glow = look?.display ?? Color.white.opacity(0.25)
+        let glow = (look?.dimmer ?? 0) > 0.04 ? (look?.display ?? Color.white.opacity(0.25)) : Color.white.opacity(0.18)
         let kind = plotKind(fixture)
-        let nudge = labelNudge(for: fixture, in: size)
-        let pan = (look?.pan ?? 0.5) - 0.5
-        let dimmer = look?.dimmer ?? 0
-        return VStack(spacing: 1) {
-            ZStack {
-                if dimmer > 0.03 {
-                    BeamCone()
-                        .fill(glow.opacity(0.35 + dimmer * 0.4))
-                        .frame(width: 18 + dimmer * 36, height: 28 + dimmer * 70)
-                        .offset(x: pan * 50, y: 24 + dimmer * 20)
-                        .allowsHitTesting(false)
-                }
-                iconGlow(kind, glow: glow)
-                fixtureGlyph(kind, glow: glow, selected: selected)
-            }
-            Text(fixture.name)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 3)
-                .background(selected ? ConsoleTheme.back.opacity(0.9) : Color.black.opacity(0.55))
-                .clipShape(RoundedRectangle(cornerRadius: 2))
-                .offset(nudge)
+        return ZStack {
+            iconGlow(kind, glow: glow)
+            fixtureGlyph(kind, glow: glow, selected: selected)
         }
         .position(point)
         .onTapGesture { session.toggleFixture(fixture.id, exclusive: false) }
+    }
+
+    /// A beam only when the fixture is actually up. Dark fixtures draw nothing. The cone is the lamp color, fading out.
+    @ViewBuilder private func plotBeam(_ fixture: Fixture, in size: CGSize) -> some View {
+        let look = session.looks[fixture.id]
+        let dimmer = look?.dimmer ?? 0
+        if let look, dimmer > 0.04 {
+            let point = plotPoint(fixture.xMM, fixture.yMM, fixture.stageX, fixture.stageY, in: size)
+            let sum = look.red + look.green + look.blue
+            let color = sum < 0.08
+                ? Color(red: 1, green: 0.93, blue: 0.8)
+                : Color(red: look.red, green: look.green, blue: look.blue)
+            let pan = (look.pan - 0.5)
+            BeamCone()
+                .fill(LinearGradient(colors: [color.opacity(0.42 * dimmer), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 14 + 40 * dimmer, height: 36 + 80 * dimmer)
+                .offset(x: pan * 46, y: 18 + 36 * dimmer)
+                .position(point)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func plotLabel(_ fixture: Fixture, in size: CGSize) -> some View {
+        let point = plotPoint(fixture.xMM, fixture.yMM, fixture.stageX, fixture.stageY, in: size)
+        let nudge = labelNudge(for: fixture, in: size)
+        let selected = session.selectedFixtureIDs.contains(fixture.id)
+        return Text(fixture.name)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 1)
+            .background(selected ? ConsoleTheme.back.opacity(0.92) : Color.black.opacity(0.72))
+            .clipShape(RoundedRectangle(cornerRadius: 2))
+            .position(x: point.x + nudge.width, y: point.y + nudge.height)
+            .allowsHitTesting(false)
     }
 
     private func plotKind(_ fixture: Fixture) -> String {
@@ -409,6 +431,12 @@ struct ConsoleShell: View {
                 } else if attributes.contains("color") {
                     attributeFader("Color", "color")
                 }
+                if !wheelSlots(named: "Color").isEmpty {
+                    VStack(alignment: .leading) {
+                        Text("Color wheel").font(.caption.weight(.semibold))
+                        wheel(slots: wheelSlots(named: "Color"), attribute: "color")
+                    }
+                }
                 if attributes.contains("gobo") { goboRow }
                 if attributes.contains("pan") && attributes.contains("tilt") { positionPad }
                 if attributes.contains("shutter") { shutterRow }
@@ -574,24 +602,59 @@ struct ConsoleShell: View {
             .buttonStyle(ConsoleChipStyle(selected: false))
     }
 
-    private var goboRow: some View {
-        VStack(alignment: .leading) {
-            Text("Gobo").font(.caption.weight(.semibold))
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.35), lineWidth: 1).frame(width: 92, height: 92)
-                ForEach(0..<8, id: \.self) { slot in
-                    let angle = Double(slot) / 8 * 2 * Double.pi - Double.pi / 2
-                    Button("\(slot + 1)") { session.setLevel(attribute: "gobo", value: Double(slot) / 7) }
-                        .buttonStyle(.plain)
-                        .font(.caption2.weight(.bold))
-                        .frame(width: 18, height: 18)
-                        .background(Circle().fill(abs((session.overrideLevel("gobo") ?? 0) * 7 - Double(slot)) < 0.5 ? Color.white : Color.white.opacity(0.15)))
-                        .foregroundStyle(abs((session.overrideLevel("gobo") ?? 0) * 7 - Double(slot)) < 0.5 ? Color.black : Color.white)
-                        .offset(x: CGFloat(cos(angle) * 36), y: CGFloat(sin(angle) * 36))
-                }
+    private var goboSlots: [WheelSlot] {
+        wheelSlots(named: "Gobo")
+    }
+
+    private func wheelSlots(named name: String) -> [WheelSlot] {
+        var slots: [WheelSlot] = []
+        for fixture in session.show.fixtures where session.selectedFixtureIDs.contains(fixture.id) {
+            guard let type = session.show.fixtureTypes.first(where: { $0.id == fixture.typeID }),
+                  let wheel = type.wheels.first(where: { $0.name == name }) else { continue }
+            for slot in wheel.slots where !slots.contains(where: { $0.name == slot.name }) {
+                slots.append(slot)
             }
-            .frame(width: 110, height: 110)
         }
+        return slots
+    }
+
+    private var goboRow: some View {
+        let slots = goboSlots
+        return VStack(alignment: .leading) {
+            Text("Gobo").font(.caption.weight(.semibold))
+            if slots.isEmpty {
+                Text("This profile has no gobo wheel.")
+                    .font(.caption2)
+                    .foregroundStyle(ConsoleTheme.secondary)
+            } else {
+                wheel(slots: slots, attribute: "gobo")
+            }
+        }
+    }
+
+    private func wheel(slots: [WheelSlot], attribute: String) -> some View {
+        let count = max(slots.count, 1)
+        return ZStack {
+            Circle().stroke(Color.white.opacity(0.35), lineWidth: 1).frame(width: 120, height: 120)
+            ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
+                let angle = Double(index) / Double(count) * 2 * Double.pi - Double.pi / 2
+                let selected = abs((session.overrideLevel(attribute) ?? 0) * Double(count - 1) - Double(index)) < 0.5
+                Button(slot.name) { session.setLevel(attribute: attribute, value: count == 1 ? 0 : Double(index) / Double(count - 1)) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 8, weight: .bold))
+                    .lineLimit(1)
+                    .frame(width: 28, height: 16)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(slotFill(slot, selected: selected)))
+                    .foregroundStyle(selected ? Color.black : Color.white)
+                    .offset(x: CGFloat(cos(angle) * 48), y: CGFloat(sin(angle) * 48))
+            }
+        }
+        .frame(width: 140, height: 140)
+    }
+
+    private func slotFill(_ slot: WheelSlot, selected: Bool) -> Color {
+        if let hex = slot.color { return Color(hex: hex) }
+        return selected ? Color.white : Color.white.opacity(0.16)
     }
 
     private var liveBoard: some View {

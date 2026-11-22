@@ -39,6 +39,10 @@ final class LightkeyShowTests: XCTestCase {
         XCTAssertEqual(show.name, "2002")
         XCTAssertEqual(show.fixtures.count, 59)
         XCTAssertGreaterThan(show.scene?.artwork?.filter { $0.kind == "image" }.count ?? 0, 0)
+        let beam = show.fixtureTypes.first { $0.name.contains("230W") }
+        let gobos = beam?.wheels.first { $0.name == "Gobo" }?.slots.map(\.name) ?? []
+        XCTAssertTrue(gobos.contains { $0.localizedCaseInsensitiveContains("open") })
+        XCTAssertTrue(gobos.contains { $0.localizedCaseInsensitiveContains("prong") })
         XCTAssertEqual(show.fixtures.first { $0.name == "C1" }?.address, 1)
         XCTAssertEqual(show.fixtures.first { $0.name == "MH1" }?.address, 312)
         XCTAssertNotNil(show.fixtures.first { $0.name == "MH1" }?.xMM)
