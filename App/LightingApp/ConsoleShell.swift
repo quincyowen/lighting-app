@@ -27,6 +27,35 @@ struct ConsoleShell: View {
                     .frame(width: 280)
             }
             .frame(maxHeight: .infinity)
+            
+            // Editing bar for preset
+            if let editingPresetID = session.editingPresetID,
+               let preset = session.show.presets.first(where: { $0.id == editingPresetID }) {
+                HStack {
+                    Text("Editing: \(preset.name)")
+                        .font(.headline)
+                        .padding(.leading, 10)
+                    
+                    Spacer()
+                    
+                    Button("Update") {
+                        session.updateEditedPreset()
+                    }
+                    .keyboardShortcut(.return)
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+                    
+                    Button("Cancel") {
+                        session.cancelEditPreset()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+                    
+                    Spacer()
+                }
+                .padding(8)
+                .background(ConsoleTheme.panel)
+            }
+            
             modeBar
             bottom
                 .frame(minHeight: 360)
@@ -1251,6 +1280,11 @@ private struct PresetFolderList: View {
                         .contentShape(Rectangle())
                         .onTapGesture { session.applyPreset(preset.id) }
                         .onDrag { NSItemProvider(object: "preset:\(preset.id)" as NSString) }
+                        .contextMenu {
+                            Button("Edit") {
+                                session.beginEditPreset(preset.id)
+                            }
+                        }
                     }
                 }
                 .padding(.leading, CGFloat(depth) * 8)

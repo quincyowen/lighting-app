@@ -48,6 +48,7 @@ final class ShowSession: ObservableObject {
     @Published var userProfiles: [FixtureType] = []
     @Published var profileLeaveQuestion: ProfileLeaveQuestion?
     @Published var profileLeaveTitle = ""
+    @Published var editingPresetID: String?
     @Published var profileFlagPrompt: String?
     @Published var profileUpdateUndo: ProfileUpdatePlan?
     @Published var applyModes: [String: ApplyMode] = [:]
@@ -1766,5 +1767,53 @@ final class ShowSession: ObservableObject {
     private static func flagDirectory(_ arguments: [String], name: String) -> URL? {
         guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
         return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+    }
+    
+    func beginEditPreset(_ id: String) {
+        // Clear the programmer
+        host.clearProgrammer()
+        
+        // Find the preset to edit
+        guard let preset = show.presets.first(where: { $0.id == id }) else { return }
+        
+        // Load preset values into the programmer
+        for (fixtureID, attributes) in preset.fixtureValues {
+            for (attribute, cell) in attributes {
+                if !cell.release {
+                    host.setProgrammer(fixtures: [fixtureID], attribute: attribute, value: cell.value)
+                }
+            }
+        }
+        
+        // Set editing state
+        editingPresetID = id
+    }
+    
+    func updateEditedPreset() {
+        guard let presetID = editingPresetID else { return }
+        
+        // Get current programmer values
+        let programmerSnapshot = host.programmerSnapshot()
+        
+        // Find the preset to update
+        guard let presetIndex = show.presets.firstIndex(where: { $0.id == presetID }) else { return }
+        
+        // Update the preset with new values from programmer
+        let updatedPreset = PresetEdit.updated(preset: show.presets[presetIndex], programmer: programmerSnapshot)
+        
+        // Save the updated preset
+        edit { show in
+            show.presets[presetIndex] = updatedPreset
+        }
+        
+        // Clear programmer and editing state
+        host.clearProgrammer()
+        editingPresetID = nil
+    }
+    
+    func cancelEditPreset() {
+        // Clear programmer and editing state
+        host.clearProgrammer()
+        editingPresetID = nil
     }
 }
