@@ -1038,6 +1038,33 @@ public final class Engine {
         list.append(contentsOf: cue.effects)
         return list
     }
+    
+    private func shouldContinueEffect(_ currentEffect: CueEffect, from previousEffects: [CueEffect]) -> Bool {
+        // Look for an effect with the same ID and matching modifiers
+        guard let previousEffect = previousEffects.first(where: { $0.id == currentEffect.id }) else {
+            return false
+        }
+        
+        // Check if all modifier values are equal
+        return 
+            currentEffect.speedHz == previousEffect.speedHz &&
+            currentEffect.bpm == previousEffect.bpm &&
+            currentEffect.size == previousEffect.size &&
+            currentEffect.fan == previousEffect.fan &&
+            currentEffect.direction == previousEffect.direction &&
+            currentEffect.wings == previousEffect.wings &&
+            currentEffect.blocks == previousEffect.blocks &&
+            currentEffect.grouping == previousEffect.grouping &&
+            currentEffect.angle == previousEffect.angle &&
+            currentEffect.elevation == previousEffect.elevation &&
+            currentEffect.width == previousEffect.width &&
+            currentEffect.spatialTarget == previousEffect.spatialTarget &&
+            currentEffect.imageColumns == previousEffect.imageColumns &&
+            currentEffect.fixtureIDs == previousEffect.fixtureIDs &&
+            currentEffect.groupIDs == previousEffect.groupIDs &&
+            currentEffect.colors == previousEffect.colors &&
+            currentEffect.beamIDs == previousEffect.beamIDs
+    }
 
     private func applyCueEffects(_ levels: inout [FixtureAttribute: Double]) {
         var modes: [String: FixtureMode] = [:]
@@ -1280,6 +1307,19 @@ public final class Engine {
             runtime.holdUntil = nil
         }
         runtime.storedEffects = effects(for: cues[cueIndex])
+        
+        // Preserve effect phases when possible for continuity across cues
+        if let previousCueID, let previousCue = index.cues[previousCueID] {
+            let previousEffects = effects(for: previousCue)
+            for (index, currentEffect) in runtime.storedEffects.enumerated() {
+                if shouldContinueEffect(currentEffect, from: previousEffects) {
+                    // Find the matching effect in previous cue and preserve its phase
+                    if let previousMatchingEffect = previousEffects.first(where: { $0.id == currentEffect.id }) {
+                        runtime.storedEffects[index].phase = previousMatchingEffect.phase
+                    }
+                }
+            }
+        }
         if links {
             if let previousCueID, previousCueID != cueID {
                 fireCueLinks(previousCueID, when: .release, chain: chain)
