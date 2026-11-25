@@ -426,16 +426,20 @@ struct ConsoleShell: View {
                         .padding()
                 }
                 if attributes.contains("dimmer") { attributeFader("Dimmer", "dimmer") }
-                if attributes.contains("red") || attributes.contains("green") || attributes.contains("blue") {
+                // New color handling logic
+                let colorSlots = wheelSlots(named: "Color")
+                if attributes.contains(where: { ["red", "green", "blue", "cyan", "magenta", "yellow"].contains($0) }) {
                     colorRing(attributes)
-                } else if attributes.contains("color") {
-                    attributeFader("Color", "color")
-                }
-                if !wheelSlots(named: "Color").isEmpty {
+                } else if !colorSlots.isEmpty {
                     VStack(alignment: .leading) {
-                        Text("Color wheel").font(.caption.weight(.semibold))
-                        wheel(slots: wheelSlots(named: "Color"), attribute: "color")
+                        HStack {
+                            colorDot(["color"])
+                            Text("Color wheel").font(.caption.weight(.semibold))
+                        }
+                        wheel(slots: colorSlots, attribute: "color")
                     }
+                } else if attributes.contains("color") {
+                    attributeFader("Color wheel", "color")
                 }
                 if attributes.contains("gobo") { goboRow }
                 if attributes.contains("pan") && attributes.contains("tilt") { positionPad }
@@ -487,39 +491,103 @@ struct ConsoleShell: View {
         .help(defined == 0 ? "Not overridden" : "Clear this override")
     }
 
-    private func colorRing(_ attributes: Set<String>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                propertyDot("red")
-                Text("Color").font(.caption.weight(.semibold))
+    private func colorDot(_ keys: [String]) -> some View {
+        let selected = session.selectedFixtureIDs.count
+        let defined = keys.map { session.definedCount($0) }.max() ?? 0
+        let color: Color = defined == 0 ? Color.white.opacity(0.2) : (defined == selected ? ConsoleTheme.back : Color.gray)
+        return Button {
+            for key in keys {
+                session.clearAttribute(key)
             }
-            ColorRing(red: session.overrideLevel("red") ?? 0, green: session.overrideLevel("green") ?? 0, blue: session.overrideLevel("blue") ?? 0) { red, green, blue in
-                if attributes.contains("red") { session.setLevel(attribute: "red", value: red) }
-                if attributes.contains("green") { session.setLevel(attribute: "green", value: green) }
-                if attributes.contains("blue") { session.setLevel(attribute: "blue", value: blue) }
+        } label: {
+            Circle().fill(color).frame(width: 10, height: 10)
+        }
+        .buttonStyle(.plain)
+        .help(defined == 0 ? "Not overridden" : "Clear this override")
+    }
+
+    private func colorRing(_ attributes: Set<String>) -> some View {
+        let mixKeys = ["red", "green", "blue", "cyan", "magenta", "yellow"].filter { attributes.contains($0) }
+        let hsb = ColorMath.hsb(levels: mixKeys.reduce(into: [String: Double]()) { result, key in
+            if let level = session.overrideLevel(key) {
+                result[key] = level
+            }
+        }) ?? ColorMath.HSB(hue: 0, saturation: 0, brightness: 1)
+        
+        func applyColor(_ hsb: ColorMath.HSB, _ attributes: Set<String>) {
+            let levels = ColorMath.levels(for: hsb, attributes: attributes)
+            for (key, value) in levels {
+                session.setLevel(attribute: key, value: value)
+            }
+        }
+        
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                colorDot(mixKeys)
+                let kind = ColorMath.controlKind(attributes: attributes, hasColorWheel: false)
+                Text(kind == .cmy ? "Color (CMY)" : "Color").font(.caption.weight(.semibold))
+            }
+            ColorRing(hue: hsb.hue, saturation: hsb.saturation, brightness: hsb.brightness) { hue, saturation in
+                let newHsb = ColorMath.HSB(hue: hue, saturation: saturation, brightness: hsb.brightness)
+                applyColor(newHsb, attributes)
             }
             .frame(width: 150, height: 150)
+            
+            // Saturation and Brightness sliders
+            HStack {
+                Text("Saturation").font(.caption2)
+                Slider(value: Binding(
+                    get: { hsb.saturation },
+                    set: { newValue in
+                        let newHsb = ColorMath.HSB(hue: hsb.hue, saturation: newValue, brightness: hsb.brightness)
+                        applyColor(newHsb, attributes)
+                    }
+                ), in: 0...1)
+            }
+            
+            HStack {
+                Text("Brightness").font(.caption2)
+                Slider(value: Binding(
+                    get: { hsb.brightness },
+                    set: { newValue in
+                        let newHsb = ColorMath.HSB(hue: hsb.hue, saturation: hsb.saturation, brightness: newValue)
+                        applyColor(newHsb, attributes)
+                    }
+                ), in: 0...1)
+            }
+            
+            // White sliders
             if attributes.contains("white") { thin("White", "white") }
+            if attributes.contains("amber") { thin("Amber", "amber") }
+            if attributes.contains("lime") { thin("Lime", "lime") }
+            if attributes.contains("uv") { thin("UV", "uv") }
+            if attributes.contains("warmwhite") { thin("Warm", "warmwhite") }
+            if attributes.contains("coolwhite") { thin("Cool", "coolwhite") }
+            
+            // Favorites with new applyColor implementation
             HStack(spacing: 4) {
                 ForEach(session.show.settings.colorFavorites, id: \.self) { hex in
                     Button {
                         let bytes = hexColor(hex)
-                        session.setLevel(attribute: "red", value: bytes.0)
-                        session.setLevel(attribute: "green", value: bytes.1)
-                        session.setLevel(attribute: "blue", value: bytes.2)
+                        let hsb = ColorMath.hsb(red: bytes.0, green: bytes.1, blue: bytes.2)
+                        applyColor(hsb, attributes)
                     } label: {
                         Circle().fill(Color(hex: hex)).frame(width: 16, height: 16)
                     }
                     .buttonStyle(.plain)
                 }
             }
+            
+            // Save color button with new implementation
             Button("Save color") {
-                let red = Int((session.overrideLevel("red") ?? 0) * 255)
-                let green = Int((session.overrideLevel("green") ?? 0) * 255)
-                let blue = Int((session.overrideLevel("blue") ?? 0) * 255)
+                let rgb = ColorMath.rgb(from: hsb)
+                let red = Int(rgb.red * 255)
+                let green = Int(rgb.green * 255)
+                let blue = Int(rgb.blue * 255)
                 session.rememberColor(String(format: "%02x%02x%02x", red, green, blue))
             }
             .font(.caption2)
+            
             Button("Fan dimmer across the selection") { session.fan("dimmer") }
                 .font(.caption2)
         }
@@ -1254,10 +1322,10 @@ private struct AudienceRow: View {
 }
 
 private struct ColorRing: View {
-    var red: Double
-    var green: Double
-    var blue: Double
-    var onChange: (Double, Double, Double) -> Void
+    var hue: Double
+    var saturation: Double
+    var brightness: Double
+    var onChange: (Double, Double) -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -1269,7 +1337,7 @@ private struct ColorRing: View {
                     .fill(RadialGradient(colors: [.white, .white.opacity(0.0)], center: .center, startRadius: 0, endRadius: side / 2))
                     .padding(8)
                 Circle()
-                    .fill(Color(red: red, green: green, blue: blue))
+                    .fill(Color(hue: hue, saturation: saturation, brightness: max(brightness, 0.2)))
                     .frame(width: 18, height: 18)
                     .position(knob(in: side))
             }
@@ -1280,21 +1348,14 @@ private struct ColorRing: View {
                 var hue = atan2(dy, dx) / (2 * .pi)
                 if hue < 0 { hue += 1 }
                 let saturation = min(1, max(0, hypot(dx, dy) / (side / 2)))
-                let brightness = max(red, green, blue, 0.2)
-                let color = NSColor(hue: hue, saturation: saturation, brightness: brightness, alpha: 1)
-                onChange(Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+                onChange(hue, saturation)
             })
         }
     }
 
     private func knob(in side: CGFloat) -> CGPoint {
-        let color = NSColor(red: red, green: green, blue: blue, alpha: 1)
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
-        let angle = Double(hue) * 2 * .pi
-        let radius = Double(saturation) * Double(side) / 2
+        let angle = hue * 2 * .pi
+        let radius = saturation * Double(side) / 2
         return CGPoint(x: Double(side) / 2 + cos(angle) * radius, y: Double(side) / 2 + sin(angle) * radius)
     }
 }
