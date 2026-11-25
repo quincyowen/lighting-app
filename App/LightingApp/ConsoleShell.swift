@@ -475,6 +475,14 @@ struct ConsoleShell: View {
                 get: { session.overrideLevel(attribute) ?? 0 },
                 set: { session.setLevel(attribute: attribute, value: $0) }
             ), resetValue: 0, height: 180)
+            .contextMenu {
+                Button("Absolute") {
+                    session.applyModes[attribute] = .absolute
+                }
+                Button("Relative") {
+                    session.applyModes[attribute] = .relative
+                }
+            }
         }
     }
 

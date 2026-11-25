@@ -50,6 +50,7 @@ final class ShowSession: ObservableObject {
     @Published var profileLeaveTitle = ""
     @Published var profileFlagPrompt: String?
     @Published var profileUpdateUndo: ProfileUpdatePlan?
+    @Published var applyModes: [String: ApplyMode] = [:]
     var profileLeaveChoice: Bool?
     var profileFlagChoice: Bool?
     private var pendingProfileUpdate: ProfileUpdatePlan?
@@ -462,7 +463,24 @@ final class ShowSession: ObservableObject {
 
     func setLevel(attribute: String, value: Double) {
         guard !locked else { return }
-        host.setProgrammer(fixtures: selectedFixtureIDs, attribute: attribute, value: value)
+        
+        // Get the current apply mode for this attribute, defaulting to .absolute
+        let applyMode = applyModes[attribute] ?? .absolute
+        
+        // For attributes that support apply modes (dimmer, focus, zoom, iris), we need to handle them specially
+        if ["dimmer", "focus", "zoom", "iris"].contains(attribute) {
+            // Apply the level using ApplyMath with per-fixture override values
+            for fixtureID in selectedFixtureIDs {
+                let previousValue = host.overrideValue(fixture: fixtureID, attribute: attribute)
+                let currentValue = host.level(fixture: fixtureID, attribute: attribute) ?? 0
+                
+                let newValue = ApplyMath.apply(mode: applyMode, newValue: value, previousValue: previousValue, currentValue: currentValue)
+                host.setProgrammer(fixtures: [fixtureID], attribute: attribute, value: newValue)
+            }
+        } else {
+            // For other attributes, use the standard behavior
+            host.setProgrammer(fixtures: selectedFixtureIDs, attribute: attribute, value: value)
+        }
         publishNow()
     }
 
