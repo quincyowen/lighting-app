@@ -78,7 +78,9 @@ public enum ColorMath {
             }
         }
         
-        return HSB(hue: hue / 6, saturation: saturation, brightness: brightness)
+        let hsbHue = hue / 6
+        // Wrap hue to ensure it's always in the range [0, 1)
+        return HSB(hue: (hsbHue.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1), saturation: saturation, brightness: brightness)
     }
     
     public static func levels(for hsb: HSB, attributes: Set<String>) -> [String: Double] {
