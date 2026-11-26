@@ -210,6 +210,34 @@ public final class Engine {
         render()
     }
 
+    /// A preset's resolved values without side effects.
+    public func presetValues(_ id: String) -> [FixtureAttribute: Double] {
+        guard let preset = show.presets.first(where: { $0.id == id }) else {
+            return [:]
+        }
+        let lookup = Dictionary(uniqueKeysWithValues: show.groups.map { ($0.id, $0) })
+        var result: [FixtureAttribute: Double] = [:]
+        func write(fixture: String, attribute: String, value: Double) {
+            let key = FixtureAttribute(fixture: fixture, attribute: attribute)
+            guard index.slots[key] != nil else { return }
+            result[key] = clamp01(value)
+        }
+        for (groupID, attributes) in preset.groupValues {
+            guard let group = lookup[groupID] else { continue }
+            for member in GroupMath.orderedMembers(group, groups: lookup) {
+                for (attribute, cell) in attributes where !cell.release {
+                    write(fixture: member, attribute: attribute, value: cell.value)
+                }
+            }
+        }
+        for (fixtureID, attributes) in preset.fixtureValues {
+            for (attribute, cell) in attributes where !cell.release {
+                write(fixture: fixtureID, attribute: attribute, value: cell.value)
+            }
+        }
+        return result
+    }
+
     /// Puts a preset on the palette layer, above cues and under Design overrides.
     public func activatePalette(_ id: String) throws {
         guard let preset = show.presets.first(where: { $0.id == id }) else {
@@ -673,7 +701,7 @@ public final class Engine {
                 sequencePlayers.removeValue(forKey: other.id)
             }
         }
-        sequencePlayers[id] = SequencePlayer(index: 0, nextAt: time + max(0.05, first.hold))
+        sequencePlayers[id] = SequencePlayer(index: 0, nextAt: time + max(0.05, first.hold), startedAt: time)
         try recallPreset(first.presetID)
         log("Sequence \(id)")
     }
@@ -1017,9 +1045,35 @@ public final class Engine {
         }
     }
 
+    public func stopSequence(_ id: String) {
+        sequencePlayers.removeValue(forKey: id)
+        render()
+    }
+
     private func advanceSequences() {
         for sequence in show.sequences {
             guard var player = sequencePlayers[sequence.id] else { continue }
+            
+            // Handle fade logic for sequences with .seconds timing and at least one step with fade > 0
+            if sequence.timing == .seconds && sequence.steps.contains(where: { $0.fade > 0 }) {
+                let pos = SequenceMath.position(of: sequence, elapsed: time - player.startedAt)
+                let to = presetValues(sequence.steps[pos.step].presetID)
+                let values = pos.previous.map { 
+                    SequenceMath.blend(from: presetValues(sequence.steps[$0].presetID), to: to, mix: pos.mix, isFadeable: { index.isFadeable($0) }) 
+                } ?? to
+                for (key, value) in values {
+                    programmerValues[key] = value
+                }
+                programmerEnabled = true
+                
+                if pos.finished {
+                    sequencePlayers.removeValue(forKey: sequence.id)
+                } else {
+                    sequencePlayers[sequence.id] = player
+                }
+                continue
+            }
+            
             if let preset = player.due(sequence: sequence, now: time, bpm: tapBPM) {
                 try? recallPreset(preset)
                 log("Sequence \(sequence.id) \(preset)")

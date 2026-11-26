@@ -438,10 +438,12 @@ public struct TapTempo {
 public struct SequencePlayer: Equatable {
     public var index: Int
     public var nextAt: Double
+    public var startedAt: Double
 
-    public init(index: Int = 0, nextAt: Double = 0) {
+    public init(index: Int = 0, nextAt: Double = 0, startedAt: Double = 0) {
         self.index = index
         self.nextAt = nextAt
+        self.startedAt = startedAt
     }
 
     /// Returns the preset to recall when a step is due. Manual timing never auto-advances.
