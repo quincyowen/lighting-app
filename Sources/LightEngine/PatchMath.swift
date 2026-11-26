@@ -116,4 +116,60 @@ public enum PatchMath {
         
         return result
     }
+    
+    /// Increment a short name by the given delta, following Lightkey rules
+    public static func incrementShortName(_ name: String, by delta: Int) -> String {
+        // Find where digits start from the end
+        var digitsStartIndex = name.endIndex
+        var foundDigits = false
+        
+        // Scan backwards to find the start of the digit sequence
+        for i in stride(from: name.count - 1, through: 0, by: -1) {
+            let index = name.index(name.startIndex, offsetBy: i)
+            if name[index].isNumber {
+                digitsStartIndex = index
+                foundDigits = true
+            } else {
+                if foundDigits {
+                    break
+                }
+            }
+        }
+        
+        // Extract prefix and digits
+        let prefix: String
+        let digitsText: String
+        
+        if foundDigits {
+            prefix = String(name[..<digitsStartIndex])
+            digitsText = String(name[digitsStartIndex...])
+        } else {
+            prefix = name
+            digitsText = ""
+        }
+        
+        // Convert digits to integer, or use 0 if no digits
+        let n = digitsText.isEmpty ? 0 : Int(digitsText) ?? 0
+        var new = max(1, n + delta)
+        
+        // Format the result with max 4 chars for prefix
+        let digitsResult = String(new)
+        let prefixResult = String(prefix.prefix(max(0, 4 - digitsResult.count)))
+        return prefixResult + digitsResult
+    }
+    
+    /// Generate consecutive names starting from a given name
+    public static func consecutiveNames(start: String, count: Int) -> [String] {
+        guard count > 0 else { return [] }
+        
+        var result: [String] = []
+        var currentName = start
+        
+        for _ in 0..<count {
+            result.append(currentName)
+            currentName = incrementShortName(currentName, by: 1)
+        }
+        
+        return result
+    }
 }
