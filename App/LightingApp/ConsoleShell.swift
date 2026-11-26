@@ -13,6 +13,7 @@ struct ConsoleShell: View {
     @State private var heldFlash: String?
     @State private var selectedFrameID: String?
     @State private var showPages = false
+    @State private var showingFixtureManager = false
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
     @State private var presetQuery = ""
@@ -404,6 +405,11 @@ struct ConsoleShell: View {
                 modeTab("Design", selected: session.mode == .design && !showLists) { session.mode = .design; showLists = false }
                 modeTab("Live", selected: session.mode == .live && !showLists) { session.mode = .live; showLists = false }
                 modeTab("Lists", selected: showLists) { showLists = true }
+                Button("Fixtures") {
+                    showingFixtureManager = true
+                }
+                .buttonStyle(.bordered)
+                .padding(.horizontal, 8)
             }
             .padding(3)
             .background(Color.white.opacity(0.08))
@@ -807,6 +813,9 @@ struct ConsoleShell: View {
                     Spacer()
                 }
                 .sheet(isPresented: $showPages) { pageManager }
+                .sheet(isPresented: $showingFixtureManager) {
+                    FixtureManagerView().environmentObject(session).frame(minWidth: 820, minHeight: 520)
+                }
                 HStack(spacing: 0) {
                     ScrollView([.horizontal, .vertical]) {
                         liveCanvas

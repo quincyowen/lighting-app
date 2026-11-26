@@ -12,6 +12,27 @@ public struct PatchSlot: Equatable {
 }
 
 public enum PatchMath {
+    /// One slot per fixture: id, universe, address, footprint of its mode (1 if the type or mode is missing)
+    public static func slots(for show: Show) -> [PatchSlot] {
+        var result: [PatchSlot] = []
+        
+        // Create a lookup for fixture types by ID
+        let typeLookup = Dictionary(uniqueKeysWithValues: show.fixtureTypes.map { ($0.id, $0) })
+        
+        for fixture in show.fixtures {
+            let footprint = typeLookup[fixture.typeID]?.modes.first { $0.id == fixture.modeID }.map { ProfileCopy.footprint($0) } ?? 1
+            
+            result.append(PatchSlot(
+                id: fixture.id,
+                universe: fixture.universe,
+                address: fixture.address,
+                channels: footprint
+            ))
+        }
+        
+        return result
+    }
+    
     /// Pairs of ids whose channel ranges overlap in the same universe. Each pair sorted [smaller id, larger id]; list sorted by first id then second id.
     public static func overlaps(_ slots: [PatchSlot]) -> [[String]] {
         var result: [[String]] = []

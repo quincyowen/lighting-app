@@ -197,7 +197,7 @@ public enum ProfileCopy {
         return flags
     }
 
-    private static func footprint(_ mode: FixtureMode) -> Int {
+    public static func footprint(_ mode: FixtureMode) -> Int {
         mode.channels.reduce(0) { $0 + $1.resolution.footprint }
     }
 
