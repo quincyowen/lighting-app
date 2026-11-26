@@ -124,4 +124,67 @@ public enum FanMath {
         
         return result
     }
+    
+    /// `defined` maps a position in fanning order (0-based) to a value. Needs at least 2 valid defined positions.
+    public static func interpolate(count: Int, defined: [Int: Double]) -> [Double] {
+        // If count < 1, or fewer than 2 valid defined positions remain, return []
+        if count < 1 || defined.count < 2 {
+            return []
+        }
+        
+        // Filter and clamp defined values to 0...1
+        var validDefined = [(Int, Double)]()
+        for (position, value) in defined {
+            // Ignore keys outside 0..<count
+            if position >= 0 && position < count {
+                // Clamp every defined value to 0...1
+                let clampedValue = max(0, min(1, value))
+                validDefined.append((position, clampedValue))
+            }
+        }
+        
+        // If fewer than 2 valid defined positions remain after filtering, return []
+        if validDefined.count < 2 {
+            return []
+        }
+        
+        // Sort by position
+        validDefined.sort { $0.0 < $1.0 }
+        
+        // Create result array
+        var result = Array(repeating: 0.0, count: count)
+        
+        // Handle positions before first defined point - take the first defined value
+        let firstPosition = validDefined[0].0
+        for i in 0..<firstPosition {
+            result[i] = validDefined[0].1
+        }
+        
+        // Handle positions after last defined point - take the last defined value
+        let lastPosition = validDefined.last!.0
+        for i in (lastPosition + 1)..<count {
+            result[i] = validDefined.last!.1
+        }
+        
+        // Fill in between defined points with linear interpolation
+        for i in 0..<(validDefined.count - 1) {
+            let pos1 = validDefined[i].0
+            let value1 = validDefined[i].1
+            let pos2 = validDefined[i + 1].0
+            let value2 = validDefined[i + 1].1
+            
+            // Linear interpolation between pos1 and pos2
+            for j in (pos1 + 1)..<pos2 {
+                let t = Double(j - pos1) / Double(pos2 - pos1)
+                result[j] = value1 + t * (value2 - value1)
+            }
+        }
+        
+        // Set defined positions to their exact values
+        for (position, value) in validDefined {
+            result[position] = value
+        }
+        
+        return result
+    }
 }
