@@ -1,8 +1,86 @@
+public enum FanOrder: String, CaseIterable, Codable { case leftToRight, rightToLeft, topToBottom, bottomToTop, nameAscending, nameDescending, byAddress }
+
 public enum FanShape: String, CaseIterable, Codable {
     case linear, fromCenter, toCenter
 }
 
 public enum FanMath {
+    /// Returns fixture ids in fanning order. `fixtures` is in show (patch) order.
+    public static func order(_ fixtures: [Fixture], by order: FanOrder) -> [String] {
+        switch order {
+        case .leftToRight:
+            return orderFixtures(fixtures) { $0.stageX }
+        case .rightToLeft:
+            return orderFixtures(fixtures) { $0.stageX.map { -$0 } }
+        case .topToBottom:
+            return orderFixtures(fixtures) { $0.stageY }
+        case .bottomToTop:
+            return orderFixtures(fixtures) { $0.stageY.map { -$0 } }
+        case .nameAscending:
+            return orderFixtures(fixtures) { $0.name }
+        case .nameDescending:
+            return orderFixtures(fixtures, ascending: false) { $0.name }
+        case .byAddress:
+            return orderFixturesByAddress(fixtures)
+        }
+    }
+    
+    private static func orderFixtures<T: Comparable>(_ fixtures: [Fixture], ascending: Bool = true, sortKey key: (Fixture) -> T?) -> [String] {
+        // Create array of (fixture, index) pairs to maintain stable sorting
+        var indexedFixtures = fixtures.enumerated().map { (fixture: $0.element, index: $0.offset) }
+        
+        // Sort by the key and then by original index for ties
+        indexedFixtures.sort { fixture1, fixture2 in
+            let key1 = key(fixture1.fixture)
+            let key2 = key(fixture2.fixture)
+            
+            // Handle nil values - they should always go last (in all cases)
+            if key1 == nil && key2 == nil {
+                return fixture1.index < fixture2.index  // Keep show order for ties
+            } else if key1 == nil {
+                // key2 is not nil, so key2 goes first (nils last)
+                return false
+            } else if key2 == nil {
+                // key1 is not nil, so key1 goes first (nils last) 
+                return true
+            }
+            
+            // Both are not nil - compare normally
+            if key1! == key2! {
+                return fixture1.index < fixture2.index  // Keep show order for ties
+            }
+            
+            // For strings specifically, use localizedStandardCompare for proper alphabetical ordering
+            if let string1 = key1 as? String, let string2 = key2 as? String {
+                let comparison = string1.localizedStandardCompare(string2)
+                return ascending ? comparison == .orderedAscending : comparison == .orderedDescending
+            }
+            
+            return ascending ? key1! < key2! : key1! > key2!
+        }
+        
+        return indexedFixtures.map { $0.fixture.id }
+    }
+    
+    private static func orderFixturesByAddress(_ fixtures: [Fixture]) -> [String] {
+        // Create array of (fixture, index) pairs to maintain stable sorting
+        var indexedFixtures = fixtures.enumerated().map { (fixture: $0.element, index: $0.offset) }
+        
+        // Sort by universe and address and then by original index for ties
+        indexedFixtures.sort { fixture1, fixture2 in
+            let addr1 = (fixture1.fixture.universe, fixture1.fixture.address)
+            let addr2 = (fixture2.fixture.universe, fixture2.fixture.address)
+            
+            if addr1 == addr2 {
+                return fixture1.index < fixture2.index  // Keep show order for ties
+            }
+            
+            return addr1 < addr2
+        }
+        
+        return indexedFixtures.map { $0.fixture.id }
+    }
+    
     public static func values(count: Int, start: Double, end: Double, shape: FanShape) -> [Double] {
         // Handle edge cases
         if count < 1 {
