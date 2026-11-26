@@ -1070,6 +1070,52 @@ final class ShowSession: ObservableObject {
         edit { show in body(&show.playbacks[index]) }
     }
 
+    /// Renumber all cues in a playback's cue list
+    func renumberCues(in playbackID: String) {
+        guard let playback = show.playbacks.first(where: { $0.id == playbackID }),
+              !playback.cueIDs.isEmpty else { return }
+        
+        // Get the names of all cues in cue order
+        let cueNames = playback.cueIDs.compactMap { cueID in
+            show.cues.first { $0.id == cueID }?.name ?? cueID
+        }
+        
+        // Renumber them using the engine helper
+        let renumberedNames = CueNumbering.renumber(cueNames)
+        
+        // Update the cues with new names
+        edit { show in
+            for (index, cueID) in playback.cueIDs.enumerated() {
+                if let cueIndex = show.cues.firstIndex(where: { $0.id == cueID }) {
+                    show.cues[cueIndex].name = renumberedNames[index]
+                }
+            }
+        }
+    }
+
+    /// Remove number prefixes from all cues in a playback's cue list
+    func removeCueNumbers(in playbackID: String) {
+        guard let playback = show.playbacks.first(where: { $0.id == playbackID }),
+              !playback.cueIDs.isEmpty else { return }
+        
+        // Get the names of all cues in cue order
+        let cueNames = playback.cueIDs.compactMap { cueID in
+            show.cues.first { $0.id == cueID }?.name ?? cueID
+        }
+        
+        // Remove numbers using the engine helper
+        let newNames = CueNumbering.removeNumbers(cueNames)
+        
+        // Update the cues with new names
+        edit { show in
+            for (index, cueID) in playback.cueIDs.enumerated() {
+                if let cueIndex = show.cues.firstIndex(where: { $0.id == cueID }) {
+                    show.cues[cueIndex].name = newNames[index]
+                }
+            }
+        }
+    }
+
     func updateFixture(_ id: String, _ body: (inout Fixture) -> Void) {
         guard let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
         edit { show in body(&show.fixtures[index]) }

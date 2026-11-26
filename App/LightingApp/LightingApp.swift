@@ -51,6 +51,19 @@ struct LightingApp: App {
                 Button("Save a Copy…") { session.saveACopy() }
                 Button("Clear Programmer") { session.clearProgrammer() }
                 Button("Cancel MIDI Learn") { session.cancelLearn() }
+                Divider()
+                Button("Renumber Cues") { 
+                    if let playbackID = session.selectedPlayback?.id {
+                        session.renumberCues(in: playbackID)
+                    }
+                }
+                .disabled(session.selectedPlayback == nil || (session.selectedPlayback?.cueIDs.count ?? 0) < 2)
+                Button("Remove Cue Numbers") { 
+                    if let playbackID = session.selectedPlayback?.id {
+                        session.removeCueNumbers(in: playbackID)
+                    }
+                }
+                .disabled(session.selectedPlayback == nil || (session.selectedPlayback?.cueIDs.count ?? 0) < 2)
             }
         }
     }
