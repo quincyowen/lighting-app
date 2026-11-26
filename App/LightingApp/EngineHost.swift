@@ -146,6 +146,14 @@ final class EngineHost {
         queue.sync { try? engine.activatePalette(id) }
     }
 
+    func startSequence(_ id: String) {
+        queue.sync { try? engine.startSequence(id) }
+    }
+
+    func stopSequence(_ id: String) {
+        queue.sync { try? engine.stopSequence(id) }
+    }
+
     func paletteIsActive(_ id: String) -> Bool {
         queue.sync { engine.paletteIsActive(id) }
     }

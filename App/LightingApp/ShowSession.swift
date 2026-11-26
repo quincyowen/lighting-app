@@ -887,6 +887,36 @@ final class ShowSession: ObservableObject {
         status = host.paletteIsActive(id) ? "Palette on" : "Palette off"
     }
 
+    @Published var runningSequenceIDs: Set<String> = []
+
+    func toggleSequence(_ id: String) {
+        if runningSequenceIDs.contains(id) {
+            host.stopSequence(id)
+            runningSequenceIDs.remove(id)
+        } else {
+            host.startSequence(id)
+            runningSequenceIDs.insert(id)
+        }
+        publishNow()
+    }
+
+    func setSequenceRepeat(_ id: String, _ count: Int?) {
+        edit { show in
+            guard let index = show.sequences.firstIndex(where: { $0.id == id }) else { return }
+            show.sequences[index].repeatCount = count
+        }
+    }
+
+    func setSequenceStep(_ id: String, step: Int, hold: Double, fade: Double) {
+        edit { show in
+            guard let index = show.sequences.firstIndex(where: { $0.id == id }) else { return }
+            if step >= 0 && step < show.sequences[index].steps.count {
+                show.sequences[index].steps[step].hold = max(0, hold)
+                show.sequences[index].steps[step].fade = max(0, fade)
+            }
+        }
+    }
+
     func paletteIsActive(_ id: String) -> Bool {
         host.paletteIsActive(id)
     }

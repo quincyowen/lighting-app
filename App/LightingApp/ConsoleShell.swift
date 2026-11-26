@@ -353,6 +353,7 @@ struct ConsoleShell: View {
                 .disabled(session.selectedFixtureIDs.isEmpty)
             ScrollView {
                 PresetFolderList(folders: presetFolders, depth: 0)
+                SequencePaletteSection()
             }
         }
         .background(Color(red: 0.16, green: 0.20, blue: 0.28))
