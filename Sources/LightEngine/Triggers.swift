@@ -111,7 +111,9 @@ public final class TriggerRouter {
 
     public func commands(for message: OSCMessage) -> [TriggerCommand] {
         let parts = message.address.split(separator: "/").map(String.init)
-        guard let root = parts.first, root == "light" else { return [] }
+        guard let root = parts.first else { return [] }
+        if ["live", "palette", "output", "beat"].contains(root) { return lightkeyCommands(for: message) }
+        guard root == "light" else { return [] }
         if parts.count >= 4, parts[1] == "cue", parts.last == "go" {
             let name = parts[2..<(parts.count - 1)].joined(separator: "/")
             return [.cueNamed(name)]
@@ -205,6 +207,46 @@ public final class TriggerRouter {
         case .int(let value): return value != 0
         case .float(let value): return value >= 0.5
         default: return nil
+        }
+    }
+
+    private func lightkeyCommands(for message: OSCMessage) -> [TriggerCommand] {
+        // Convert arguments to [Double]
+        let values = message.arguments.map { arg in
+            switch arg {
+            case .float(let value): return value
+            case .int(let value): return Double(value)
+            case .bool(let value): return value ? 1.0 : 0.0
+            case .string: return 0.0 // Skip strings
+            }
+        }
+        
+        // Parse the Lightkey command
+        guard let command = LightkeyOSC.parse(address: message.address, arguments: values) else {
+            return []
+        }
+        
+        // Map to TriggerCommand
+        switch command {
+        case .cue(_, _, let cue, .activate, _), .cue(_, _, let cue, .toggle, _):
+            return [.cueNamed(cue)]
+        case .master(let v):
+            return [.grandMaster(v)]
+        case .palette(let path, .activate), .palette(let path, .toggle):
+            // path is never empty according to spec
+            // Return the raw (unconverted) name for preset command
+            // Extract the original component from the address before conversion
+            let parts = message.address.split(separator: "/").map(String.init)
+            let lastComponent = parts[parts.count - 2] // The path component just before the action
+            return [.preset(lastComponent)]
+        case .selectPage(let name, _):
+            // Convert name to Int and return page command if valid
+            if let pageNum = Int(name) {
+                return [.page(pageNum)]
+            }
+            return []
+        default:
+            return []
         }
     }
 }
