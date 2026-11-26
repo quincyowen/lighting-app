@@ -905,6 +905,15 @@ final class ShowSession: ObservableObject {
         }
         publishNow()
     }
+    
+    func fan(_ attribute: String, start: Double, end: Double, shape: FanShape, order: FanOrder = .leftToRight) {
+        let selected = show.fixtures.filter { selectedFixtureIDs.contains($0.id) }
+        guard selected.count >= 3 else { return }   // Lightkey: fanning needs 3 or more fixtures
+        let ids = FanMath.order(selected, by: order)
+        let values = FanMath.values(count: ids.count, start: start, end: end, shape: shape)
+        for (id, value) in zip(ids, values) { host.setProgrammer(fixtures: [id], attribute: attribute, value: value) }
+        publishNow()
+    }
 
     func rememberColor(_ hex: String) {
         edit { show in

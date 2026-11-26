@@ -454,7 +454,7 @@ struct ConsoleShell: View {
                         .foregroundStyle(ConsoleTheme.secondary)
                         .padding()
                 }
-                if attributes.contains("dimmer") { attributeFader("Dimmer", "dimmer") }
+                if attributes.contains("dimmer") { VStack(alignment: .leading, spacing: 4) { attributeFader("Dimmer", "dimmer"); FanButton(attribute: "dimmer") } }
                 // New color handling logic
                 let colorSlots = wheelSlots(named: "Color")
                 if attributes.contains(where: { ["red", "green", "blue", "cyan", "magenta", "yellow"].contains($0) }) {
@@ -473,8 +473,8 @@ struct ConsoleShell: View {
                 if attributes.contains("gobo") { goboRow }
                 if attributes.contains("pan") && attributes.contains("tilt") { positionPad }
                 if attributes.contains("shutter") { shutterRow }
-                if attributes.contains("zoom") { attributeFader("Zoom", "zoom") }
-                if attributes.contains("focus") { attributeFader("Focus", "focus") }
+                if attributes.contains("zoom") { VStack(alignment: .leading, spacing: 4) { attributeFader("Zoom", "zoom"); FanButton(attribute: "zoom") } }
+                if attributes.contains("focus") { VStack(alignment: .leading, spacing: 4) { attributeFader("Focus", "focus"); FanButton(attribute: "focus") } }
                 if attributes.contains("prism") { attributeFader("Prism", "prism") }
                 if attributes.contains("speed") || attributes.contains("pantiltspeed") { attributeFader("Movement", attributes.contains("speed") ? "speed" : "pantiltspeed") }
             }
