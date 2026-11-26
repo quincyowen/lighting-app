@@ -80,8 +80,11 @@ public struct Sequence: Codable, Equatable, Identifiable {
     public var exclusiveGroup: String?
     public var repeatCount: Int?
     public var freezeOnCompletion: Bool
+    public var backwards: Bool
+    public var autoreverse: Bool
+    public var speedRate: Double
 
-    public init(id: String, name: String? = nil, steps: [SequenceStep], timing: SequenceTiming = .manual, exclusiveGroup: String? = nil, repeatCount: Int? = nil, freezeOnCompletion: Bool = false) {
+    public init(id: String, name: String? = nil, steps: [SequenceStep], timing: SequenceTiming = .manual, exclusiveGroup: String? = nil, repeatCount: Int? = nil, freezeOnCompletion: Bool = false, backwards: Bool = false, autoreverse: Bool = false, speedRate: Double = 1) {
         self.id = id
         self.name = name ?? id
         self.steps = steps
@@ -89,6 +92,9 @@ public struct Sequence: Codable, Equatable, Identifiable {
         self.exclusiveGroup = exclusiveGroup
         self.repeatCount = repeatCount
         self.freezeOnCompletion = freezeOnCompletion
+        self.backwards = backwards
+        self.autoreverse = autoreverse
+        self.speedRate = speedRate
     }
     
     public init(from decoder: Decoder) throws {
@@ -100,10 +106,13 @@ public struct Sequence: Codable, Equatable, Identifiable {
         exclusiveGroup = try container.decodeIfPresent(String.self, forKey: .exclusiveGroup)
         repeatCount = try container.decodeIfPresent(Int.self, forKey: .repeatCount)
         freezeOnCompletion = try container.decodeIfPresent(Bool.self, forKey: .freezeOnCompletion) ?? false
+        backwards = try container.decodeIfPresent(Bool.self, forKey: .backwards) ?? false
+        autoreverse = try container.decodeIfPresent(Bool.self, forKey: .autoreverse) ?? false
+        speedRate = try container.decodeIfPresent(Double.self, forKey: .speedRate) ?? 1
     }
     
     private enum CodingKeys: String, CodingKey {
-        case id, name, steps, timing, exclusiveGroup, repeatCount, freezeOnCompletion
+        case id, name, steps, timing, exclusiveGroup, repeatCount, freezeOnCompletion, backwards, autoreverse, speedRate
     }
 }
 

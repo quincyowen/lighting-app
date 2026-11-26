@@ -111,4 +111,34 @@ public enum SequenceMath {
         
         return result
     }
+    
+    /// Step indices in play order for one pass (0-based pass number).
+    public static func stepOrder(count: Int, pass: Int, backwards: Bool, autoreverse: Bool) -> [Int] {
+        if count <= 0 {
+            return []
+        }
+        
+        var base = Array(0..<count)
+        if backwards {
+            base = base.reversed()
+        }
+        
+        if autoreverse && pass % 2 == 1 {
+            base = base.reversed()
+        }
+        
+        return base
+    }
+    
+    /// Elapsed time scaled by the speed rate (negative rates count as 0 = paused).
+    public static func scaledElapsed(_ elapsed: Double, speedRate: Double) -> Double {
+        return elapsed * max(0, speedRate)
+    }
+    
+    /// A copy of the sequence with its steps in reverse order (Lightkey "Reverse Presets").
+    public static func reversedSteps(_ sequence: Sequence) -> Sequence {
+        var newSequence = sequence
+        newSequence.steps = sequence.steps.reversed()
+        return newSequence
+    }
 }
