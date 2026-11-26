@@ -52,10 +52,23 @@ public enum SequenceTiming: String, Codable, Equatable {
 public struct SequenceStep: Codable, Equatable {
     public var presetID: String
     public var hold: Double
+    public var fade: Double
 
-    public init(presetID: String, hold: Double = 1) {
+    public init(presetID: String, hold: Double = 1, fade: Double = 0) {
         self.presetID = presetID
         self.hold = hold
+        self.fade = fade
+    }
+    
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        presetID = try container.decode(String.self, forKey: .presetID)
+        hold = try container.decodeIfPresent(Double.self, forKey: .hold) ?? 1
+        fade = try container.decodeIfPresent(Double.self, forKey: .fade) ?? 0
+    }
+    
+    private enum CodingKeys: String, CodingKey {
+        case presetID, hold, fade
     }
 }
 
@@ -65,13 +78,32 @@ public struct Sequence: Codable, Equatable, Identifiable {
     public var steps: [SequenceStep]
     public var timing: SequenceTiming
     public var exclusiveGroup: String?
+    public var repeatCount: Int?
+    public var freezeOnCompletion: Bool
 
-    public init(id: String, name: String? = nil, steps: [SequenceStep], timing: SequenceTiming = .manual, exclusiveGroup: String? = nil) {
+    public init(id: String, name: String? = nil, steps: [SequenceStep], timing: SequenceTiming = .manual, exclusiveGroup: String? = nil, repeatCount: Int? = nil, freezeOnCompletion: Bool = false) {
         self.id = id
         self.name = name ?? id
         self.steps = steps
         self.timing = timing
         self.exclusiveGroup = exclusiveGroup
+        self.repeatCount = repeatCount
+        self.freezeOnCompletion = freezeOnCompletion
+    }
+    
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? id
+        steps = try container.decodeIfPresent([SequenceStep].self, forKey: .steps) ?? []
+        timing = try container.decodeIfPresent(SequenceTiming.self, forKey: .timing) ?? .manual
+        exclusiveGroup = try container.decodeIfPresent(String.self, forKey: .exclusiveGroup)
+        repeatCount = try container.decodeIfPresent(Int.self, forKey: .repeatCount)
+        freezeOnCompletion = try container.decodeIfPresent(Bool.self, forKey: .freezeOnCompletion) ?? false
+    }
+    
+    private enum CodingKeys: String, CodingKey {
+        case id, name, steps, timing, exclusiveGroup, repeatCount, freezeOnCompletion
     }
 }
 
