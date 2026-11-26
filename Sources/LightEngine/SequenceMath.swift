@@ -72,4 +72,43 @@ public enum SequenceMath {
         let previousStep = pass > 0 ? lastIndex : nil
         return SequencePosition(step: lastIndex, previous: previousStep, mix: 1, finished: false)
     }
+    
+    public static func blend(from: [FixtureAttribute: Double], to: [FixtureAttribute: Double], mix: Double, isFadeable: (FixtureAttribute) -> Bool) -> [FixtureAttribute: Double] {
+        let m = max(0, min(1, mix)) // clamp mix to 0...1
+        
+        var result: [FixtureAttribute: Double] = [:]
+        
+        // Process keys that exist in both from and to
+        for key in from.keys {
+            if to[key] != nil {
+                if isFadeable(key) {
+                    // For fadeable properties, blend using linear interpolation
+                    let fromValue = from[key]!
+                    let toValue = to[key]!
+                    result[key] = fromValue + (toValue - fromValue) * m
+                } else {
+                    // For non-fadeable properties, switch at 0.5
+                    if m < 0.5 {
+                        result[key] = from[key]!
+                    } else {
+                        result[key] = to[key]!
+                    }
+                }
+            } else {
+                // Key only in from - use from value while m < 0.5; exclude when m >= 0.5
+                if m < 0.5 {
+                    result[key] = from[key]!
+                }
+            }
+        }
+        
+        // Add keys that exist only in to (always include these)
+        for key in to.keys {
+            if from[key] == nil {
+                result[key] = to[key]!
+            }
+        }
+        
+        return result
+    }
 }
