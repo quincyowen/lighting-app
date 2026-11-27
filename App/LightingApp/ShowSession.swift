@@ -1163,6 +1163,11 @@ final class ShowSession: ObservableObject {
         publishNow()
     }
 
+    /// Effect pad output. Called every animation frame while "Send to lights" is on.
+    func setPadOutput(levels: [Double], colors: [PadRGB], cols: Int, rows: Int, enabled: Bool) {
+        host.command { $0.setPadOutput(levels: levels, colors: colors, cols: cols, rows: rows, enabled: enabled) }
+    }
+
     func setGrandMaster(_ value: Double) {
         host.command { $0.setGrandMaster(value) }
         publishNow()

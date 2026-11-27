@@ -426,7 +426,7 @@ struct ConsoleShell: View {
         .background(Color(red: 0.07, green: 0.09, blue: 0.13))
         .sheet(isPresented: $showingEffectPad) {
             VStack(spacing: 0) {
-                EffectPadPanel().frame(minWidth: 640, minHeight: 360)
+                EffectPadPanel().environmentObject(session).frame(minWidth: 640, minHeight: 360)
                 HStack { Spacer(); Button("Done") { showingEffectPad = false }.keyboardShortcut(.defaultAction) }.padding()
             }
         }

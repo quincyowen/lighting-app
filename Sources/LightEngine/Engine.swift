@@ -462,6 +462,11 @@ public final class Engine {
         render()
     }
 
+    /// Drives fixtures from effect pad cells, mapping cells to fixtures by stage-plot position.
+    public func setPadOutput(levels: [Double], colors: [PadRGB], cols: Int, rows: Int, master: Double = 1, writesColor: Bool = true, enabled: Bool = true) {
+        setPadLayer(PadStageMap.layer(fixtures: show.fixtures, cols: cols, rows: rows, levels: levels, colors: colors, master: master, writesColor: writesColor, enabled: enabled))
+    }
+
     public func setGrandMaster(_ value: Double) {
         grandMaster = clamp01(value)
         render()
