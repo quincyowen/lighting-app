@@ -882,7 +882,7 @@ struct CueEditor: View {
     private func timingField(_ title: String, _ id: String, _ key: WritableKeyPath<Cue, Double>) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption2).foregroundStyle(ConsoleTheme.secondary)
-            TextField(title, value: cueDouble(id, key), format: .number)
+            TextField(title, value: cueDouble(id, key), format: TimeEntryStyle())
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 72)
         }

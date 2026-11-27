@@ -490,6 +490,31 @@ final class ShowSession: ObservableObject {
         publishNow()
     }
 
+    /// MA-style command line ("1 thru 4 at 50"). Selects the fixtures; "at" sets their dimmer.
+    @discardableResult
+    func runCommandLine(_ text: String) -> Bool {
+        guard !locked, let selection = ConsoleCommand.parse(text) else { return false }
+        let ids = ConsoleCommand.fixtureIDs(selection, fixtures: show.fixtures.map(\.id))
+        selectedFixtureIDs = Set(ids)
+        if let level = selection.level {
+            host.setProgrammer(fixtures: Set(ids), attribute: "dimmer", value: level)
+        }
+        publishNow()
+        return true
+    }
+
+    /// Arrow-key nudge of pan/tilt for the selection (Shift = fine).
+    func nudgePosition(dx: Int, dy: Int, fine: Bool) {
+        guard !locked else { return }
+        for id in selectedFixtureIDs {
+            for (attribute, steps) in [("pan", dx), ("tilt", dy)] where steps != 0 {
+                guard let current = host.level(fixture: id, attribute: attribute) else { continue }
+                host.setProgrammer(fixtures: [id], attribute: attribute, value: PositionNudge.apply(current, steps: steps, fine: fine))
+            }
+        }
+        publishNow()
+    }
+
     func displayedLevel(fixture: String, attribute: String) -> Double {
         host.level(fixture: fixture, attribute: attribute) ?? 0
     }

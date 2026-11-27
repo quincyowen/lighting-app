@@ -15,6 +15,7 @@ struct ConsoleShell: View {
     @State private var showPages = false
     @State private var showingFixtureManager = false
     @State private var showingEffectPad = false
+    @State private var commandLine = ""
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
     @State private var presetQuery = ""
@@ -63,8 +64,22 @@ struct ConsoleShell: View {
                 .frame(minHeight: 360)
         }
         .focusable()
-        .onKeyPress(phases: .down) { press in
+        .onKeyPress(phases: [.down, .repeat]) { press in
             guard session.mode == .design else { return .ignored }
+            let arrow: String? = switch press.key {
+            case .leftArrow: "left"
+            case .rightArrow: "right"
+            case .upArrow: "up"
+            case .downArrow: "down"
+            default: nil
+            }
+            if let arrow {
+                guard designProperty == "position", !session.selectedFixtureIDs.isEmpty else { return .ignored }
+                let d = PositionNudge.direction(key: arrow)
+                session.nudgePosition(dx: d[0], dy: d[1], fine: press.modifiers.contains(.shift))
+                return .handled
+            }
+            guard press.phase == .down else { return .ignored }
             switch press.characters.lowercased() {
             case "d": designProperty = "dimmer"
             case "c": designProperty = "color"
@@ -416,6 +431,14 @@ struct ConsoleShell: View {
                 }
                 .buttonStyle(.bordered)
                 .padding(.trailing, 8)
+                TextField("1 thru 4 at 50", text: $commandLine)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 150)
+                    .help("Command line: select fixtures by number, \"at\" sets intensity")
+                    .onSubmit {
+                        if session.runCommandLine(commandLine) { commandLine = "" } else { NSSound.beep() }
+                    }
+                    .padding(.trailing, 8)
             }
             .padding(3)
             .background(Color.white.opacity(0.08))
