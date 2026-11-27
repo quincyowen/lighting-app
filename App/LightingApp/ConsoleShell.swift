@@ -14,6 +14,7 @@ struct ConsoleShell: View {
     @State private var selectedFrameID: String?
     @State private var showPages = false
     @State private var showingFixtureManager = false
+    @State private var showingEffectPad = false
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
     @State private var presetQuery = ""
@@ -410,6 +411,11 @@ struct ConsoleShell: View {
                 }
                 .buttonStyle(.bordered)
                 .padding(.horizontal, 8)
+                Button("Effect Pad") {
+                    showingEffectPad = true
+                }
+                .buttonStyle(.bordered)
+                .padding(.trailing, 8)
             }
             .padding(3)
             .background(Color.white.opacity(0.08))
@@ -418,6 +424,12 @@ struct ConsoleShell: View {
         }
         .padding(.vertical, 6)
         .background(Color(red: 0.07, green: 0.09, blue: 0.13))
+        .sheet(isPresented: $showingEffectPad) {
+            VStack(spacing: 0) {
+                EffectPadPanel().frame(minWidth: 640, minHeight: 360)
+                HStack { Spacer(); Button("Done") { showingEffectPad = false }.keyboardShortcut(.defaultAction) }.padding()
+            }
+        }
     }
 
     private func modeTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

@@ -87,6 +87,8 @@ public final class Engine {
     public private(set) var hotkeyGroupID: String?
     public private(set) var blind = false
     public private(set) var freeze = false
+    /// Live effect pad output layer. Off by default (PadOutputLayer.enabled == false).
+    public private(set) var padLayer = PadOutputLayer(fixtureIDs: [])
     public private(set) var soloFixtures: Set<String> = []
     public private(set) var identifyFixtures: Set<String> = []
     public private(set) var tapBPM: Double = 120
@@ -452,6 +454,11 @@ public final class Engine {
 
     public func setBlackout(_ on: Bool) {
         blackout = on
+        render()
+    }
+
+    public func setPadLayer(_ layer: PadOutputLayer) {
+        padLayer = layer
         render()
     }
 
@@ -920,6 +927,7 @@ public final class Engine {
             levels[key] = value
         }
         applyDesk(&levels)
+        padLayer.apply(to: &levels)
         if blackout || grandMaster != 1 {
             for key in levels.keys where index.isIntensity(key) {
                 if grandMaster != 1, ignoresMaster(key) { continue }
