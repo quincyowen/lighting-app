@@ -1561,6 +1561,10 @@ public struct ShowSettings: Codable, Equatable {
     public var clearCuesOnPageChange: Bool
     /// Hex colors saved from the Design color ring.
     public var colorFavorites: [String]
+    /// Lightkey's built-in Live Triggers scheme on MIDI channel 16, used when no explicit binding handles a message.
+    public var liveTriggerScheme: Bool
+    /// MIDI Show Control device ID this console answers to (0x7F all-call always works).
+    public var mscDeviceID: Int
 
     public init(
         mibDelay: Double = 1,
@@ -1579,7 +1583,9 @@ public struct ShowSettings: Codable, Equatable {
         visualizer: VisualizerLink = .none,
         visualizerHost: String = "127.0.0.1",
         clearCuesOnPageChange: Bool = false,
-        colorFavorites: [String] = []
+        colorFavorites: [String] = [],
+        liveTriggerScheme: Bool = false,
+        mscDeviceID: Int = 1
     ) {
         self.mibDelay = mibDelay
         self.mibFade = mibFade
@@ -1598,12 +1604,14 @@ public struct ShowSettings: Codable, Equatable {
         self.visualizerHost = visualizerHost
         self.clearCuesOnPageChange = clearCuesOnPageChange
         self.colorFavorites = colorFavorites
+        self.liveTriggerScheme = liveTriggerScheme
+        self.mscDeviceID = mscDeviceID
     }
 
     private enum CodingKeys: String, CodingKey {
         case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
         case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode, visualizer, visualizerHost
-        case clearCuesOnPageChange, colorFavorites
+        case clearCuesOnPageChange, colorFavorites, liveTriggerScheme, mscDeviceID
     }
 
     public init(from decoder: Decoder) throws {
@@ -1626,6 +1634,8 @@ public struct ShowSettings: Codable, Equatable {
         visualizerHost = try c.decodeIfPresent(String.self, forKey: .visualizerHost) ?? defaults.visualizerHost
         clearCuesOnPageChange = try c.decodeIfPresent(Bool.self, forKey: .clearCuesOnPageChange) ?? false
         colorFavorites = try c.decodeIfPresent([String].self, forKey: .colorFavorites) ?? []
+        liveTriggerScheme = try c.decodeIfPresent(Bool.self, forKey: .liveTriggerScheme) ?? false
+        mscDeviceID = try c.decodeIfPresent(Int.self, forKey: .mscDeviceID) ?? 1
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1647,6 +1657,8 @@ public struct ShowSettings: Codable, Equatable {
         if visualizerHost != "127.0.0.1" { try c.encode(visualizerHost, forKey: .visualizerHost) }
         if clearCuesOnPageChange { try c.encode(clearCuesOnPageChange, forKey: .clearCuesOnPageChange) }
         if !colorFavorites.isEmpty { try c.encode(colorFavorites, forKey: .colorFavorites) }
+        if liveTriggerScheme { try c.encode(liveTriggerScheme, forKey: .liveTriggerScheme) }
+        if mscDeviceID != 1 { try c.encode(mscDeviceID, forKey: .mscDeviceID) }
     }
 }
 

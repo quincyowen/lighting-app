@@ -179,6 +179,11 @@ final class ShowSession: ObservableObject {
                 self?.host.handleProgramChange(channel: channel, program: program)
             }
         }
+        midi.onSysEx = { [weak self] bytes in
+            Task { @MainActor in
+                self?.perform { _ = try? $0.handleSysEx(bytes) }
+            }
+        }
         midi.onControl = { [weak self] channel, controller, value in
             Task { @MainActor in
                 guard let result = self?.host.handleMIDIControl(channel: channel, controller: controller, value: value) else { return }
@@ -1151,6 +1156,14 @@ final class ShowSession: ObservableObject {
 
     func press(_ id: String, down: Bool) {
         perform { try $0.press(id, down: down) }
+    }
+
+    func stepFrame(_ title: String, forward: Bool) {
+        perform { try $0.stepFrame(title, forward: forward) }
+    }
+
+    func deactivateFrame(_ title: String) {
+        perform { try $0.deactivateFrame(title) }
     }
 
     func setFader(_ id: String, _ value: Double) {

@@ -761,6 +761,13 @@ public final class Engine {
             try perform(command)
             commands.append(command)
         }
+        if commands.isEmpty, show.settings.liveTriggerScheme, channel == 16,
+           let action = LiveTriggerMIDI.decode([noteOn ? 0x9F : 0x8F, UInt8(clamping: note), UInt8(clamping: noteOn ? max(1, velocity) : 0)]) {
+            for command in liveTriggerCommands(action) {
+                try perform(command)
+                commands.append(command)
+            }
+        }
         return HotkeyEventResult(commands: commands, bindings: hotkeys.bindings, learned: false, learning: hotkeys.learning != nil)
     }
 
@@ -781,11 +788,97 @@ public final class Engine {
     }
 
     public func handleProgramChange(channel: Int, program: Int) throws {
+        var handled = false
         for binding in show.midi where binding.action == .page && binding.channel == channel && binding.note == program {
             if let page = binding.livePage {
                 try setPage(page)
+                handled = true
             }
         }
+        if !handled, show.settings.liveTriggerScheme, channel == 16,
+           let action = LiveTriggerMIDI.decode([0xCF, UInt8(clamping: program)]) {
+            for command in liveTriggerCommands(action) { try perform(command) }
+        }
+    }
+
+    /// Lightkey Live Triggers: notes pick the n-th button of the current page. Single-cue
+    /// buttons behave as Flash, cue lists Activate. Program Change n selects the n-th page.
+    /// CC1 transport is Ableton's and has nothing to run here.
+    private func liveTriggerCommands(_ action: LiveTriggerAction) -> [TriggerCommand] {
+        switch action {
+        case .cueOn(let note), .cueOff(let note):
+            var on = false
+            if case .cueOn = action { on = true }
+            guard let pageID = currentPage ?? show.pages.first?.id,
+                  let page = show.pages.first(where: { $0.id == pageID }),
+                  page.playbackIDs.indices.contains(note),
+                  let playback = index.playbacks[page.playbackIDs[note]] else { return [] }
+            if playback.cueIDs.count > 1 { return on ? [.go(playback.id)] : [] }
+            return [.flash(playback.id, on)]
+        case .page(let program):
+            guard show.pages.indices.contains(program) else { return [] }
+            return [.page(show.pages[program].id)]
+        case .transport:
+            return []
+        }
+    }
+
+    /// MIDI Show Control over SysEx. GO/STOP/ALL_OFF map onto cue lists; a list number picks the
+    /// playback by id or 1-based position, and no list means the first playback.
+    @discardableResult
+    public func handleSysEx(_ bytes: [UInt8]) throws -> [TriggerCommand] {
+        guard let message = MSCParser.parse(bytes) else { return [] }
+        let route = MSCRouter.route(message, myDeviceID: UInt8(clamping: show.settings.mscDeviceID))
+        let commands = mscCommands(route)
+        for command in commands { try perform(command) }
+        return commands
+    }
+
+    private func mscPlayback(_ list: String?) -> String? {
+        guard let list else { return show.playbacks.first?.id }
+        if index.playbacks[list] != nil { return list }
+        if let number = Int(list), show.playbacks.indices.contains(number - 1) { return show.playbacks[number - 1].id }
+        return nil
+    }
+
+    private func mscCommands(_ route: MSCRoute) -> [TriggerCommand] {
+        let running = show.playbacks.map(\.id).filter { runtimes[$0]?.active == true }
+        switch route {
+        case .go(let cue, let list):
+            guard let id = mscPlayback(list) else { return [] }
+            if let cue, let number = Double(cue), number >= 1 { return [.gotoCue(playback: id, number: Int(number))] }
+            return [.go(id)]
+        case .stop(let list):
+            guard let list else { return running.map(TriggerCommand.release) }
+            guard let id = mscPlayback(list) else { return [] }
+            return [.release(id)]
+        case .allOff:
+            return running.map(TriggerCommand.release)
+        case .resume, .ignore:
+            return []
+        }
+    }
+
+    /// Lightkey frame ◀ ▶: the next or previous button of a frame in reading order, wrapping.
+    public func stepFrame(_ title: String, forward: Bool) throws {
+        let members = tiles(on: currentPage).filter { $0.frame == title }
+        let order = FrameStep.order(ids: members.map(\.id), rects: members.map { [$0.x, $0.y] })
+        let current = order.first { id in
+            guard let tile = members.first(where: { $0.id == id }), let runtime = runtimes[tile.playbackID] else { return false }
+            return runtime.active && !runtime.releasing
+        }
+        guard let next = FrameStep.next(current: current, order: order, forward: forward),
+              let tile = members.first(where: { $0.id == next }) else { return }
+        try press(tile.playbackID, down: true)
+    }
+
+    /// Lightkey frame action "Deactivate all cues in this frame".
+    public func deactivateFrame(_ title: String) throws {
+        let members = tiles(on: currentPage).filter { $0.frame == title }
+        var frameOf: [String: String] = [:]
+        for tile in members { frameOf[tile.playbackID] = title }
+        let active = Set(members.map(\.playbackID).filter { runtimes[$0]?.active == true && runtimes[$0]?.releasing != true })
+        for id in FrameActions.activeIn(frame: title, frameOf: frameOf, active: active) { try release(id) }
     }
 
     @discardableResult

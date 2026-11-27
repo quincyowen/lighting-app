@@ -7,6 +7,8 @@ final class MIDIInput {
     var onEvent: ((Int, Int, Int, Bool) -> Void)?
     var onControl: ((Int, Int, Int) -> Void)?
     var onProgram: ((Int, Int) -> Void)?
+    /// Whole SysEx packets, e.g. MIDI Show Control.
+    var onSysEx: (([UInt8]) -> Void)?
     var onSourcesChanged: ((Int) -> Void)?
     private(set) var sourceCount = 0
     private var client = MIDIClientRef()
@@ -65,6 +67,10 @@ final class MIDIInput {
             pointer.withMemoryRebound(to: UInt8.self, capacity: max(length, 1)) { rebound in
                 Array(UnsafeBufferPointer(start: rebound, count: length))
             }
+        }
+        if bytes.first == 0xF0 {
+            onSysEx?(bytes)
+            return
         }
         var index = 0
         var status: UInt8 = 0

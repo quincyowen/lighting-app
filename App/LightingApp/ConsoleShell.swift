@@ -930,6 +930,8 @@ struct ConsoleShell: View {
                         HStack(spacing: 2) {
                             Button("‹") { step(frame, -1) }
                             Button("›") { step(frame, 1) }
+                            Button("✕") { session.deactivateFrame(frame.title) }
+                                .help("Deactivate all cues in this frame")
                         }
                         .buttonStyle(.plain)
                         .font(.caption.weight(.bold))
@@ -961,6 +963,7 @@ struct ConsoleShell: View {
         .onTapGesture { if editingBoard { selectedFrameID = frame.id } }
         .contextMenu {
             if frame.kind == "frame" {
+                Button("Deactivate all cues in this frame") { session.deactivateFrame(frame.title) }
                 Button(frame.pinned ? "Unpin from other pages" : "Pin on every page") {
                     session.edit { show in
                         for pageIndex in show.pages.indices {
@@ -1111,13 +1114,7 @@ struct ConsoleShell: View {
     }
 
     private func step(_ frame: LiveFrame, _ direction: Int) {
-        let buttons = shownFrames.filter { $0.section == frame.title && $0.playbackID != nil }.sorted { $0.x < $1.x }
-        guard !buttons.isEmpty else { return }
-        let active = buttons.firstIndex { button in
-            session.snapshot?.playbacks.first { $0.id == button.playbackID }?.active == true
-        } ?? -1
-        let next = buttons[min(buttons.count - 1, max(0, active + direction))]
-        if let id = next.playbackID { session.press(id, down: true) }
+        session.stepFrame(frame.title, forward: direction > 0)
     }
 
     private func addEmptyFrame() {
@@ -1176,6 +1173,7 @@ struct ConsoleShell: View {
                 if frame.kind == "frame" {
                     Button("Shrink wrap") { shrinkWrap(frame) }
                     Button("Step next") { step(frame, 1) }
+                    Button("Deactivate all in frame") { session.deactivateFrame(frame.title) }
                 }
                 TextField("Color", text: Binding(
                     get: { frame.color },
@@ -1232,6 +1230,10 @@ struct ConsoleShell: View {
             Toggle("Forget cues when leaving a page", isOn: Binding(
                 get: { session.show.settings.clearCuesOnPageChange },
                 set: { value in session.edit { $0.settings.clearCuesOnPageChange = value } }
+            ))
+            Toggle("Lightkey Live Triggers on MIDI channel 16 (when no binding matches)", isOn: Binding(
+                get: { session.show.settings.liveTriggerScheme },
+                set: { value in session.edit { $0.settings.liveTriggerScheme = value } }
             ))
             Button("Add page") { session.addPage(named: "New page") }
             Button("Done") { showPages = false }
