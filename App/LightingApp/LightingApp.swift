@@ -46,8 +46,10 @@ struct LightingApp: App {
                 .keyboardShortcut("l")
                 Button("Undo") { session.undo() }
                     .keyboardShortcut("z")
+                    .disabled(!session.canUndo)
                 Button("Redo") { session.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!session.canRedo)
                 Button("Save a Copy…") { session.saveACopy() }
                 Button("Clear Programmer") { session.clearProgrammer() }
                 Button("Cancel MIDI Learn") { session.cancelLearn() }

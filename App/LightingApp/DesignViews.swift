@@ -441,6 +441,7 @@ struct PresetList: View {
 struct PropertiesPane: View {
     @EnvironmentObject private var session: ShowSession
     @State private var color = Color.white
+    @AppStorage("valueDisplay") private var valueDisplay = "percent"
     @State private var dimmer = 0.0
     @State private var pan = 0.5
     @State private var tilt = 0.5
@@ -599,9 +600,11 @@ struct PropertiesPane: View {
         HStack {
             Text(title).font(.subheadline.weight(.semibold))
             Spacer()
-            Text(String(format: "%.0f%%", value * 100))
+            Text(DMXDisplay.text(value, mode: valueDisplay))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(ConsoleTheme.secondary)
+                .onTapGesture { valueDisplay = ["percent": "dmx", "dmx": "hex"][valueDisplay] ?? "percent" }
+                .help("Click to switch between %, 0-255 and hex")
         }
     }
 

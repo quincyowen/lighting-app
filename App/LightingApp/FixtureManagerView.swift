@@ -1,9 +1,12 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import LightEngine
 
 struct FixtureManagerView: View {
     @EnvironmentObject private var session: ShowSession
     @State private var universe = 1
+    @State private var search = ""
     
     var body: some View {
         VStack(spacing: 0) {
@@ -16,6 +19,10 @@ struct FixtureManagerView: View {
                     .buttonStyle(.bordered)
                     .tint(universe == uni ? .accentColor : .secondary)
                 }
+                Spacer()
+                TextField("Search: name, type:aura, u:2, @101", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 260)
             }
             .padding(.horizontal)
             
@@ -25,7 +32,7 @@ struct FixtureManagerView: View {
                     ForEach(1...512, id: \.self) { channel in
                         let cell = CellInfo(fixture: fixtureAt(channel: channel), channel: channel)
                         Rectangle()
-                            .fill(cell.isInFixture ? (cell.isOverlapping ? Color.red.opacity(0.3) : Color.accentColor.opacity(0.1)) : .clear)
+                            .fill(cellColor(cell))
                             .overlay(
                                 Text("\(channel)")
                                     .font(.caption)
@@ -42,15 +49,49 @@ struct FixtureManagerView: View {
             
             // Footer
             HStack {
-                Text("\(fixtureCount(for: universe)) fixtures in universe \(universe)")
+                Text("\(fixtureCount(for: universe)) fixtures in universe \(universe), \(usedChannels) of 512 channels used")
                     .font(.caption)
                     .padding(.leading, 8)
+                if !search.isEmpty {
+                    Text("\(matches.count) match\(matches.count == 1 ? "" : "es")")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
                 Spacer()
+                Button("Export CSV…") { exportCSV() }
+                    .padding(.trailing, 8)
             }
         }
         .frame(minWidth: 820, minHeight: 520)
     }
     
+    private var matches: Set<String> {
+        search.isEmpty ? [] : Set(PatchReport.matching(session.show, query: search))
+    }
+
+    private var usedChannels: Int {
+        PatchReport.usage(session.show)[universe] ?? 0
+    }
+
+    private func cellColor(_ cell: CellInfo) -> Color {
+        guard let fixture = cell.fixture else { return .clear }
+        if cell.isOverlapping { return Color.red.opacity(0.3) }
+        if !search.isEmpty { return matches.contains(fixture.id) ? Color.accentColor.opacity(0.45) : Color.accentColor.opacity(0.04) }
+        return Color.accentColor.opacity(0.1)
+    }
+
+    private func exportCSV() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = (session.show.name + " patch").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-") + ".csv"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try PatchReport.csv(session.show).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
     private var universeTabs: [Int] {
         let universes = Set(session.show.fixtures.map { $0.universe }).sorted()
         return universes.isEmpty ? [1] : universes

@@ -68,8 +68,9 @@ final class ShowSession: ObservableObject {
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
     private let osc = OSCListener()
-    private var undoStack: [Show] = []
-    private var redoStack: [Show] = []
+    @Published private(set) var history = UndoHistory<Show>(limit: 30)
+    var canUndo: Bool { history.canUndo }
+    var canRedo: Bool { history.canRedo }
     private var applyingHistory = false
     private var programmerClipboard: [String: [String: Double]] = [:]
     nonisolated(unsafe) private var localHotkeyMonitor: Any?
@@ -309,9 +310,7 @@ final class ShowSession: ObservableObject {
         // Publishing that again retriggers layout forever.
         guard copy != show else { return }
         if !applyingHistory {
-            undoStack.append(show)
-            if undoStack.count > 30 { undoStack.removeFirst(undoStack.count - 30) }
-            redoStack.removeAll()
+            history.record(show)
         }
         show = copy
         syncSpatialPreview()
@@ -1452,8 +1451,7 @@ final class ShowSession: ObservableObject {
     }
 
     func undo() {
-        guard let previous = undoStack.popLast() else { return }
-        redoStack.append(show)
+        guard !locked, let previous = history.undo(current: show) else { return }
         applyingHistory = true
         show = previous
         scheduleRebuild()
@@ -1463,8 +1461,7 @@ final class ShowSession: ObservableObject {
     }
 
     func redo() {
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(show)
+        guard !locked, let next = history.redo(current: show) else { return }
         applyingHistory = true
         show = next
         scheduleRebuild()
