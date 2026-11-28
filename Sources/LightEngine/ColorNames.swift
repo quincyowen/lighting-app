@@ -17,50 +17,20 @@ public enum ColorNames {
     ]
     
     public static func nearest(hex: String) -> String? {
-        // Drop leading "#" if present and convert to lowercase
-        var cleanHex = hex
-        if cleanHex.hasPrefix("#") {
-            cleanHex = String(cleanHex.dropFirst())
+        var clean = hex.lowercased()
+        if clean.hasPrefix("#") { clean.removeFirst() }
+        guard let target = rgb(clean) else { return nil }
+        var best: (name: String, distance: Int)?
+        for entry in table {
+            guard let color = rgb(entry.hex) else { continue }
+            let d = zip(target, color).map { ($0 - $1) * ($0 - $1) }.reduce(0, +)
+            if best == nil || d < best!.distance { best = (entry.name, d) }
         }
-        cleanHex = cleanHex.lowercased()
-        
-        // Must be exactly 6 hex digits
-        guard cleanHex.count == 6 else {
-            return nil
-        }
-        
-        // Check if all characters are valid hex digits
-        let validHexChars = CharacterSet(charactersIn: "0123456789abcdef")
-        guard cleanHex.rangeOfCharacter(from: validHexChars.inverted) == nil else {
-            return nil
-        }
-        
-        // Parse r, g, b as 0...255 Ints
-        let r = Int(cleanHex[..<cleanHex.index(cleanHex.startIndex, offsetBy: 2)], radix: 16)!
-        let g = Int(cleanHex[cleanHex.index(cleanHex.startIndex, offsetBy: 2)..<cleanHex.index(cleanHex.startIndex, offsetBy: 4)], radix: 16)!
-        let b = Int(cleanHex[cleanHex.index(cleanHex.startIndex, offsetBy: 4)...], radix: 16)!
-        
-        // Find the table entry with smallest squared distance
-        var minDistance = Int.max
-        var resultName: String?
-        
-        for (name, hex) in table {
-            let rTable = Int(hex[..<hex.index(hex.startIndex, offsetBy: 2)], radix: 16)!
-            let gTable = Int(hex[cleanHex.index(hex.startIndex, offsetBy: 2)..<hex.index(hex.startIndex, offsetBy: 4)], radix: 16)!
-            let bTable = Int(hex[hex.index(hex.startIndex, offsetBy: 4)...], radix: 16)!
-            
-            let dr = r - rTable
-            let dg = g - gTable
-            let db = b - bTable
-            
-            let distance = dr * dr + dg * dg + db * db
-            
-            if distance < minDistance {
-                minDistance = distance
-                resultName = name
-            }
-        }
-        
-        return resultName
+        return best?.name
+    }
+
+    private static func rgb(_ hex: String) -> [Int]? {
+        guard hex.count == 6, hex.allSatisfy(\.isHexDigit), let value = Int(hex, radix: 16) else { return nil }
+        return [value >> 16, (value >> 8) & 0xFF, value & 0xFF]
     }
 }

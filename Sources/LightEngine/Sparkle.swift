@@ -10,6 +10,7 @@ public enum Sparkle {
     }
     
     public static func levels(count: Int, step: Int, density: Double, seed: UInt64) -> [Double] {
-        return (0..<count).map { i in hash(seed: seed, index: i, step: step) < density ? 1 : 0 }.count <= 0 ? [] : (0..<count).map { i in hash(seed: seed, index: i, step: step) < density ? 1 : 0 }
+        guard count > 0 else { return [] }
+        return (0..<count).map { i in hash(seed: seed, index: i, step: step) < density ? 1 : 0 }
     }
 }
