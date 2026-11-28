@@ -229,6 +229,7 @@ struct AddFixtureSheet: View {
                 }
             }
             TextField("Name", text: $name)
+                .help("Use # for the number, e.g. \"Wash # L\"; otherwise the number goes on the end")
             Stepper("Count \(count)", value: $count, in: 1...48)
             Stepper("Universe \(universe)", value: $universe, in: 1...64)
             Stepper("Address \(address)", value: $address, in: 1...512)

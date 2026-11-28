@@ -799,8 +799,10 @@ final class ShowSession: ObservableObject {
             var taken = Set(copy.fixtures.map(\.id))
             var ids: [String] = []
             let total = max(1, count)
+            let base = name.isEmpty ? type.name : name
+            let numbered = BatchRename.names(pattern: base, start: 1, count: total, pad: 0)
             for (offset, spot) in placed.enumerated() {
-                let label = total == 1 ? (name.isEmpty ? type.name : name) : "\(name.isEmpty ? type.name : name) \(offset + 1)"
+                let label = total == 1 ? base.replacingOccurrences(of: "#", with: "1") : numbered[offset]
                 let id = FixtureMath.uniqueID(label, taken: taken)
                 taken.insert(id)
                 ids.append(id)
