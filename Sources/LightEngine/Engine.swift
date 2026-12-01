@@ -107,6 +107,8 @@ public final class Engine {
     public var goProtectWindow: Double = 0
     private var midiClockTicks = 0
     private var midiClockStarted: Double?
+    /// Last OS2L (VirtualDJ) state. A beat with a BPM above 0 also sets tapBPM.
+    public private(set) var os2l = OS2LState()
 
     public init(show: Show, output: DMXOutput = LoopbackOutput()) throws {
         self.show = show
@@ -747,6 +749,20 @@ public final class Engine {
                 break
             }
         }
+    }
+
+    @discardableResult public func ingestOS2L(_ event: OS2LEvent) -> Bool {
+        let beat = OS2LRouter.apply(event, to: &os2l)
+        if beat && os2l.bpm > 0 {
+            tapBPM = min(300, max(20, os2l.bpm))
+        }
+        return beat
+    }
+    
+    @discardableResult public func ingestOS2L(text: String) -> Bool {
+        guard let event = OS2L.parse(text) else { return false }
+        _ = ingestOS2L(event)
+        return true
     }
 
     public func observeDMX(universe: Int, slots: [UInt8]) {
