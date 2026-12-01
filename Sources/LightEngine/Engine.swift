@@ -107,6 +107,8 @@ public final class Engine {
     private var goGuards: [String: GoProtect] = [:]
     /// Seconds during which a second protected GO on the same playback is ignored. 0 = off.
     public var goProtectWindow: Double = 0
+    private var pickupPicked: [String: Bool] = [:]
+    private var pickupLast: [String: Double] = [:]
     private var midiClockTicks = 0
     private var midiClockStarted: Double?
     /// Last OS2L (VirtualDJ) state. A beat with a BPM above 0 also sets tapBPM.
@@ -389,6 +391,33 @@ public final class Engine {
         }
         try setFader(ids[i], value)
         return ids[i]
+    }
+
+    @discardableResult public func bankFaderPickup(_ fader: Int, value: Double, size: Int = 8, threshold: Double = 0.02) throws -> String? {
+        let ids = pagePlaybackIDs()
+        guard let i = FaderBank.playbackIndex(fader: fader, bank: faderBank, size: size, total: ids.count) else {
+            return nil
+        }
+        let id = ids[i]
+        let current = clamp01(value)
+        let target = runtimes[id]?.fader ?? 0
+        let previous = pickupLast[id] ?? current
+        pickupLast[id] = current
+        
+        let picked = FaderPickup.accept(picked: pickupPicked[id] ?? false, previous: previous, current: current, target: target, threshold: threshold)
+        pickupPicked[id] = picked
+        
+        if !picked {
+            return nil
+        }
+        
+        try setFader(id, current)
+        return id
+    }
+
+    public func resetFaderPickup() {
+        pickupPicked = [:]
+        pickupLast = [:]
     }
 
     public func toggle(_ id: String) throws {
