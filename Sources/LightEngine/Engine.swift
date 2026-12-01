@@ -92,6 +92,8 @@ public final class Engine {
     public private(set) var soloFixtures: Set<String> = []
     public private(set) var identifyFixtures: Set<String> = []
     public private(set) var tapBPM: Double = 120
+    /// Physical fader bank on the current page, 0-based. Set with setFaderBank(_:size:).
+    public private(set) var faderBank = 0
     public private(set) var controlLog: [ControlLogLine] = []
     public private(set) var dmxIn: [Int: [UInt8]] = [:]
     public private(set) var learnedDMX: (universe: Int, address: Int)?
@@ -343,6 +345,30 @@ public final class Engine {
         _ = try requirePlayback(id)
         runtimes[id]!.fader = clamp01(value)
         render()
+    }
+
+    public func pagePlaybackIDs() -> [String] {
+        guard let currentPageID = currentPage,
+              let page = show.pages.first(where: { $0.id == currentPageID }) else {
+            return []
+        }
+        return page.playbackIDs
+    }
+
+    @discardableResult public func setFaderBank(_ bank: Int, size: Int = 8) -> String {
+        let total = pagePlaybackIDs().count
+        let count = FaderBank.bankCount(total: total, size: size)
+        faderBank = min(max(bank, 0), max(0, count - 1))
+        return FaderBank.label(bank: faderBank, size: size, total: total)
+    }
+
+    @discardableResult public func bankFader(_ fader: Int, value: Double, size: Int = 8) throws -> String? {
+        let ids = pagePlaybackIDs()
+        guard let i = FaderBank.playbackIndex(fader: fader, bank: faderBank, size: size, total: ids.count) else {
+            return nil
+        }
+        try setFader(ids[i], value)
+        return ids[i]
     }
 
     public func toggle(_ id: String) throws {
