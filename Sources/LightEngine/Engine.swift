@@ -620,6 +620,22 @@ public final class Engine {
         render()
     }
 
+    public func captureSnapshot(fixtures: Set<String>, attributes: Set<String>? = nil) -> [String: [String: Double]] {
+        return SnapshotPreset.capture(levels: finalLevels, fixtures: fixtures, attributes: attributes)
+    }
+
+    public func applySnapshot(_ snapshot: [String: [String: Double]]) {
+        var levels: [FixtureAttribute: Double] = [:]
+        SnapshotPreset.apply(snapshot, to: &levels)
+        for (key, value) in levels {
+            if index.slots[key] != nil {
+                programmerValues[key] = clamp01(value)
+            }
+        }
+        programmerEnabled = true
+        render()
+    }
+
     public func setBlind(_ on: Bool) {
         blind = on
         render()
