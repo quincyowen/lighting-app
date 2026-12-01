@@ -64,6 +64,7 @@ public final class Engine {
 
     let index: ShowIndex
     private var runtimes: [String: PlaybackRuntime] = [:]
+    private var midiFeedbackSent: [String: Double] = [:]
     private var nextSerial = 0
     private var programmerValues: [FixtureAttribute: Double] = [:]
     private var parked: [FixtureAttribute: Double] = [:]
@@ -1052,6 +1053,45 @@ public final class Engine {
     public func feedbackOSC() -> [Data] {
         guard let snapshot = stream.latest else { return [] }
         return Feedback.messages(for: snapshot).map(OSC.encode)
+    }
+
+    public func midiFeedbackChanges(channel: Int, firstNote: Int, firstController: Int) -> [[UInt8]] {
+        // Build current state
+        var current: [String: Double] = [:]
+        
+        // Process page feedback messages
+        for m in midiPageFeedback(channel: channel, firstNote: firstNote) {
+            current["n\(m[1])"] = m[2] > 0 ? 1 : 0
+        }
+        
+        // Process fader feedback messages
+        for m in midiFaderFeedback(channel: channel, firstController: firstController) {
+            current["c\(m[1])"] = Double(m[2]) / 127
+        }
+        
+        // Get changes
+        let changes = FeedbackDiff.changes(previous: midiFeedbackSent, current: current, epsilon: 0.001)
+        midiFeedbackSent = current
+        
+        // Emit messages for each change
+        var emitted: [[UInt8]] = []
+        for change in changes {
+            guard let number = Int(change.address.dropFirst()) else { continue }
+            
+            if change.address.starts(with: "n") {
+                // Note message
+                emitted.append(MIDIFeedback.note(channel: channel, note: number, on: change.value > 0.5))
+            } else {
+                // CC message
+                emitted.append(MIDIFeedback.cc(channel: channel, controller: number, value: change.value))
+            }
+        }
+        
+        return emitted
+    }
+
+    public func resetMIDIFeedback() {
+        midiFeedbackSent = [:]
     }
 
     // MARK: Readback
