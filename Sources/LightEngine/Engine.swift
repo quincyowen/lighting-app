@@ -98,6 +98,8 @@ public final class Engine {
     public private(set) var dmxIn: [Int: [UInt8]] = [:]
     public private(set) var learnedDMX: (universe: Int, address: Int)?
     public var learningDMX = false
+    /// App lock. While locked, lockedPress ignores controls that require an unlocked app.
+    public private(set) var appLocked = false
     private var cueModifiers: [String: LookModifier] = [:]
     private var livePresets: [String: [FixtureAttribute: Double]] = [:]
     private var sequencePlayers: [String: SequencePlayer] = [:]
@@ -455,6 +457,28 @@ public final class Engine {
         case .temp:
             try temp(id, down: down)
         }
+    }
+
+    public func lockApp() {
+        appLocked = true
+        log("Locked")
+    }
+    
+    @discardableResult public func unlockApp(pin: String, storedPIN: String) -> Bool {
+        if !LockRules.pinMatches(pin, storedPIN) {
+            return false
+        }
+        appLocked = false
+        log("Unlocked")
+        return true
+    }
+    
+    @discardableResult public func lockedPress(_ id: String, down: Bool, requiresUnlocked: Bool) throws -> Bool {
+        if !LockRules.canTrigger(appLocked: appLocked, requiresUnlocked: requiresUnlocked) {
+            return false
+        }
+        try press(id, down: down)
+        return true
     }
 
     public func goCue(named raw: String) throws {
