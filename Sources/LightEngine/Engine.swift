@@ -102,6 +102,9 @@ public final class Engine {
     private var livePresets: [String: [FixtureAttribute: Double]] = [:]
     private var sequencePlayers: [String: SequencePlayer] = [:]
     private var tap = TapTempo()
+    private var goGuards: [String: GoProtect] = [:]
+    /// Seconds during which a second protected GO on the same playback is ignored. 0 = off.
+    public var goProtectWindow: Double = 0
     private var midiClockTicks = 0
     private var midiClockStarted: Double?
 
@@ -319,6 +322,19 @@ public final class Engine {
 
     public func go(_ id: String) throws {
         try go(id, chain: [])
+    }
+
+    @discardableResult public func protectedGo(_ id: String) throws -> Bool {
+        _ = try requirePlayback(id)
+        if goProtectWindow <= 0 { 
+            try go(id)
+            return true
+        }
+        var g = goGuards[id] ?? GoProtect(window: goProtectWindow)
+        let ok = g.press(at: time)
+        goGuards[id] = g
+        if ok { try go(id) }
+        return ok
     }
 
     public func back(_ id: String) throws {
