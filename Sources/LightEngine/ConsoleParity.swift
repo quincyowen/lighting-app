@@ -134,8 +134,10 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
     public var priority: Int
     /// Stays on screen and keeps outputting when the live page changes.
     public var pinned: Bool
-    /// Group-master level, 0...1. Used when kind is "groupMaster".
+    /// Group-master level, 0...1. Used when kind is "groupMaster" only as a fallback.
     public var level: Double
+    /// Group whose intensity this fader scales. Set when kind is "groupMaster".
+    public var groupID: String?
 
     public init(
         id: String,
@@ -153,7 +155,8 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         section: String? = nil,
         priority: Int = 5,
         pinned: Bool = false,
-        level: Double = 1
+        level: Double = 1,
+        groupID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -171,11 +174,12 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         self.priority = priority
         self.pinned = pinned
         self.level = level
+        self.groupID = groupID
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, kind, playbackID, radioGroup, alwaysOneActive
-        case x, y, width, height, color, hotkey, section, priority, pinned, level
+        case x, y, width, height, color, hotkey, section, priority, pinned, level, groupID
     }
 
     public init(from decoder: Decoder) throws {
@@ -196,6 +200,7 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 5
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         level = try c.decodeIfPresent(Double.self, forKey: .level) ?? 1
+        groupID = try c.decodeIfPresent(String.self, forKey: .groupID)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -216,6 +221,7 @@ public struct LiveFrame: Codable, Equatable, Identifiable {
         try c.encode(priority, forKey: .priority)
         try c.encode(pinned, forKey: .pinned)
         try c.encode(level, forKey: .level)
+        try c.encodeIfPresent(groupID, forKey: .groupID)
     }
 }
 

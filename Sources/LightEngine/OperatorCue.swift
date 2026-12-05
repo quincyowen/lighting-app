@@ -51,7 +51,7 @@ public enum OperatorCue {
                 throw LightError("That cue list is not in the show")
             }
             listID = playbackID
-        } else if let existing = copy.playbacks.first {
+        } else if let existing = copy.playbacks.first(where: { !LiveLayout.isBoardPlayback($0.id) }) {
             listID = existing.id
         } else {
             listID = "list"
