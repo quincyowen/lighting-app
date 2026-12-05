@@ -1,4 +1,7 @@
 import Foundation
+#if os(Linux) && canImport(FoundationXML)
+import FoundationXML
+#endif
 
 struct XMLNode {
     var name: String

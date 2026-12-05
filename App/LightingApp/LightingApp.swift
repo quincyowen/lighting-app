@@ -14,6 +14,10 @@ struct LightingApp: App {
             LiveView()
                 .environmentObject(session)
         }
+        Window("Stage", id: "stage-visualizer") {
+            SimulatedOutputWindow()
+                .environmentObject(session)
+        }
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Show") { session.newShow() }
@@ -83,6 +87,10 @@ struct RootView: View {
 
     private func openLiveWindow() {
         openWindow(id: "live-desk")
+    }
+
+    private func openStageWindow() {
+        openWindow(id: "stage-visualizer")
     }
 
     var body: some View {
@@ -177,6 +185,9 @@ struct RootView: View {
                 .disabled(!session.programmerOn)
             Button("Live Window") { openLiveWindow() }
                 .buttonStyle(ConsoleChipStyle(selected: false))
+            Button("Stage") { openStageWindow() }
+                .buttonStyle(ConsoleChipStyle(selected: false))
+                .accessibilityIdentifier(AX.stageVisualizer)
             Button(session.locked ? "Unlock" : "Lock") {
                 if session.locked { session.showUnlock = true } else { session.lock() }
             }

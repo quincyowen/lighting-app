@@ -12,6 +12,8 @@ final class EngineHost {
         var learning: String?
         var outputError: String?
         var programmerOn: Bool
+        var rendered: RenderedFrame
+        var dmxUniverses: [Int: [UInt8]]
     }
 
     private let queue = DispatchQueue(label: "app.lighting.engine")
@@ -26,7 +28,7 @@ final class EngineHost {
     var onFrame: ((Frame) -> Void)?
 
     init(show: Show) throws {
-        let output = try OutputFactory.make(for: show)
+        let output = OutputFactory.make(for: show)
         let engine = try Engine(show: show, output: output)
         self.show = show
         self.output = output
@@ -221,7 +223,7 @@ final class EngineHost {
     }
 
     func outputUniverses() -> [Int: [UInt8]] {
-        queue.sync { output.loopback?.universes ?? [:] }
+        queue.sync { output.capturedUniverses }
     }
 
     func primeOverlay() {
@@ -274,7 +276,7 @@ final class EngineHost {
         let programmerOn = engine.programmerEnabled
         let midi = engine.triggers.midi
         let learning = engine.triggers.learning
-        let output = try OutputFactory.make(for: show)
+        let output = OutputFactory.make(for: show)
         let engine = try Engine(show: show, output: output)
         engine.time = time
         if let page { try? engine.setPage(page) }
@@ -339,7 +341,9 @@ final class EngineHost {
             midi: engine.triggers.midi,
             learning: learningText(),
             outputError: output.lastError,
-            programmerOn: engine.programmerEnabled
+            programmerOn: engine.programmerEnabled,
+            rendered: engine.rendered ?? .empty,
+            dmxUniverses: output.capturedUniverses
         )
     }
 

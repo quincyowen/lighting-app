@@ -14,6 +14,8 @@ enum AX {
     static let cueGo = "cue-go-button"
     static let addFixture = "add-fixture"
     static let stage = "stage-view"
+    static let stageVisualizer = "stage-visualizer"
+    static let dmxMonitor = "dmx-monitor"
     static let stack = "playback-stack"
 }
 

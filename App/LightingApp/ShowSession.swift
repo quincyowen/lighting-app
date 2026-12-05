@@ -29,6 +29,8 @@ final class ShowSession: ObservableObject {
     @Published var locked: Bool
     @Published var snapshot: EngineSnapshot?
     @Published var looks: [String: FixtureLook] = [:]
+    @Published var rendered = RenderedFrame.empty
+    @Published var dmxUniverses: [Int: [UInt8]] = [:]
     @Published var stack: [StackRow] = []
     @Published var selectedFixtureIDs: Set<String> = []
     @Published var selectedPlaybackID: String?
@@ -370,6 +372,15 @@ final class ShowSession: ObservableObject {
         pose.xMM = min(1, max(0.02, x)) * room.widthMM
         pose.yMM = min(1, max(0.02, y)) * room.depthMM
         VenueMath.write(pose, to: &fixture, room: room)
+        show.fixtures[index] = fixture
+        markDirty()
+    }
+
+    /// Drag on the stage visualizer. The normalized point is stored on the fixture and saved with the show.
+    func dragFixtureOnStage(_ id: String, x: Double, y: Double) {
+        guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
+        var fixture = show.fixtures[index]
+        StagePlacement.place(&fixture, x: x, y: y, room: PlotMath.room(show), index: index, count: show.fixtures.count)
         show.fixtures[index] = fixture
         markDirty()
     }
@@ -1609,6 +1620,8 @@ final class ShowSession: ObservableObject {
     private func apply(_ frame: EngineHost.Frame) {
         if snapshot != frame.snapshot { snapshot = frame.snapshot }
         if looks != frame.looks { looks = frame.looks }
+        if rendered != frame.rendered { rendered = frame.rendered }
+        if dmxUniverses != frame.dmxUniverses { dmxUniverses = frame.dmxUniverses }
         if stack != frame.stack { stack = frame.stack }
         if programmerOn != frame.programmerOn { programmerOn = frame.programmerOn }
         if learningText != frame.learning { learningText = frame.learning }
@@ -1681,6 +1694,8 @@ final class ShowSession: ObservableObject {
     }
 
     private static func outputSummary(_ show: Show) -> String {
+        let plan = DeskOutput.plan(show.settings)
+        if case .simulated(let reason) = plan { return reason }
         let base: String
         switch show.settings.outputProtocol {
         case .loopback:
