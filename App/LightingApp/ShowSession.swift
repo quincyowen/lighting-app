@@ -92,8 +92,8 @@ final class ShowSession: ObservableObject {
 
     convenience init() {
         let arguments = CommandLine.arguments
-        LaunchFlags.editLive = arguments.contains("-LightingEdit")
-        LaunchFlags.dropPreset = arguments.contains("-LightingDrop")
+        LaunchFlags.editLive = LaunchArgs.has(arguments, "-LightingEdit")
+        LaunchFlags.dropPreset = LaunchArgs.has(arguments, "-LightingDrop")
         let export = Self.flagDirectory(arguments, name: "-export-screenshots")
         if let open = Self.flagValue(arguments, name: "-LightingOpen"),
            let data = try? Data(contentsOf: URL(fileURLWithPath: open)),
@@ -110,7 +110,7 @@ final class ShowSession: ObservableObject {
             )
             return
         }
-        if arguments.contains("-LightingSample") {
+        if LaunchArgs.has(arguments, "-LightingSample") {
             self.init(
                 show: ShowFile.loadSample(),
                 services: true,
@@ -119,7 +119,7 @@ final class ShowSession: ObservableObject {
                 fileURL: nil,
                 prime: true,
                 exportDirectory: export,
-                startLive: arguments.contains("-LightingLive")
+                startLive: LaunchArgs.has(arguments, "-LightingLive")
             )
             return
         }
@@ -2108,13 +2108,11 @@ final class ShowSession: ObservableObject {
     }
 
     private static func flagValue(_ arguments: [String], name: String) -> String? {
-        guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
-        return arguments[index + 1]
+        LaunchArgs.value(arguments, name)
     }
 
     private static func flagDirectory(_ arguments: [String], name: String) -> URL? {
-        guard let index = arguments.firstIndex(of: name), arguments.indices.contains(index + 1) else { return nil }
-        return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+        LaunchArgs.value(arguments, name).map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
     
     func beginEditPreset(_ id: String) {

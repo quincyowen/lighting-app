@@ -120,6 +120,11 @@ struct DesignView: View {
                             .font(.callout)
                             .foregroundStyle(ConsoleTheme.secondary)
                             .padding(.horizontal, 8)
+                    case .triggers:
+                        Text("MIDI learn, OSC addresses, and the tempo source are in the center.")
+                            .font(.callout)
+                            .foregroundStyle(ConsoleTheme.secondary)
+                            .padding(.horizontal, 8)
                     }
                 }
                 .padding(.horizontal, 10)

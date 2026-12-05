@@ -155,7 +155,7 @@ struct RootView: View {
                 }
                 window.makeKeyAndOrderFront(nil)
             }
-            if CommandLine.arguments.contains("-LightingStage") { openStageWindow() }
+            if LaunchArgs.has(CommandLine.arguments, "-LightingStage") { openStageWindow() }
             guard let directory = session.exportDirectory else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 exportShots(to: directory)

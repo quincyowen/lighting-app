@@ -3,6 +3,7 @@ import CoreMIDI
 #endif
 import Darwin
 import Foundation
+import LightEngine
 
 struct MIDISourceChoice: Identifiable, Equatable {
     var id: String
