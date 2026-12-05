@@ -16,8 +16,9 @@ struct ConsoleShell: View {
     @State private var showingFixtureManager = false
     @State private var showingEffectPad = false
     @State private var commandLine = ""
-    @State private var draggingID: String?
-    @State private var dragDelta: CGSize = .zero
+    @State private var dragPreview: LiveFrame?
+    @State private var dragOrigin: LiveFrame?
+    @State private var dragResizing = false
     @State private var presetQuery = ""
     @State private var presetSelectionOnly = false
     @State private var designProperty = "dimmer"
@@ -371,6 +372,7 @@ struct ConsoleShell: View {
             ScrollView {
                 PresetFolderList(folders: presetFolders, depth: 0)
                 SequencePaletteSection()
+                libraryDrags
             }
         }
         .background(Color(red: 0.16, green: 0.20, blue: 0.28))
@@ -398,6 +400,38 @@ struct ConsoleShell: View {
             insert(preset, parts: parts, into: &root)
         }
         return root.children.sorted { $0.name < $1.name }
+    }
+
+    private var libraryDrags: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !session.show.cues.isEmpty || !session.show.playbacks.isEmpty {
+                Text("Cues and playbacks")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(ConsoleTheme.secondary)
+                    .padding(.top, 10)
+                Text("Drag one onto the live page to make a button.")
+                    .font(.caption2)
+                    .foregroundStyle(ConsoleTheme.secondary)
+            }
+            ForEach(session.show.cues, id: \.id) { cue in
+                libraryRow(cue.name, token: LiveLayout.Drop.cue(cue.id).token)
+            }
+            ForEach(session.show.playbacks, id: \.id) { playback in
+                libraryRow(playback.name, token: LiveLayout.Drop.playback(playback.id).token)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+    }
+
+    private func libraryRow(_ title: String, token: String) -> some View {
+        Text(title)
+            .font(.caption)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .onDrag { NSItemProvider(object: token as NSString) }
     }
 
     private func insert(_ preset: Preset, parts: [String], into folder: inout PresetFolder) {
@@ -814,7 +848,7 @@ struct ConsoleShell: View {
                         set: { session.setGrandMaster($0) }
                     ),
                     resetValue: 1,
-                    height: 260
+                    height: 300
                 )
                 Button("\(Int(bpm)) bpm") { bpm = session.tapTempo() }
                     .buttonStyle(.plain)
@@ -824,25 +858,22 @@ struct ConsoleShell: View {
             .padding(.vertical, 8)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Picker("Page", selection: Binding(
-                        get: { session.currentPage?.id ?? session.show.pages.first?.id ?? 0 },
-                        set: { session.setPage($0) }
-                    )) {
-                        ForEach(session.show.pages, id: \.id) { page in
-                            Text(page.name).tag(page.id)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(session.show.pages, id: \.id) { page in
+                                Button(page.name) { session.setPage(page.id) }
+                                    .buttonStyle(ConsoleChipStyle(selected: session.currentPage?.id == page.id))
+                            }
                         }
                     }
-                    .frame(width: 260)
-                    Text("Exact Lightkey sizes")
-                        .font(.caption2)
-                        .foregroundStyle(ConsoleTheme.secondary)
                     if editingBoard {
                         Button("Button") { session.addLiveControl(name: "Button", kind: "button", presetID: nil, x: 24, y: 24) }
-                        Button("Fader") { session.addLiveControl(name: "Fader", kind: "fader", presetID: nil, x: 160, y: 24) }
+                        Button("Fader") { session.addLiveControl(name: "Fader", kind: "fader", presetID: nil, x: 200, y: 24) }
                         Button("Frame") { addEmptyFrame() }
                         Button("Label") { addLabel() }
                         Button("Duplicate") { if let id = selectedFrameID { session.duplicateLiveFrame(id) } }
                         Button("Delete") { if let id = selectedFrameID { session.deleteLiveFrame(id); selectedFrameID = nil } }
+                        Button("House / Haze / Blackout") { session.ensureLiveBoard() }
                         Button("Pages") { showPages = true }
                     }
                     Spacer()
@@ -871,6 +902,11 @@ struct ConsoleShell: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(red: 0.07, green: 0.09, blue: 0.13))
+        .onAppear {
+            if session.show.pages.allSatisfy({ $0.frames.isEmpty }) {
+                session.ensureLiveBoard()
+            }
+        }
     }
 
     private var liveCanvasSize: CGSize {
@@ -883,11 +919,8 @@ struct ConsoleShell: View {
     }
 
     private var shownFrames: [LiveFrame] {
-        let current = session.currentPage?.frames ?? []
-        let pinned = session.show.pages.flatMap(\.frames).filter(\.pinned)
-        var seen: Set<String> = []
-        return (pinned + current).filter { seen.insert($0.id).inserted }
-            .sorted { ($0.kind == "frame" ? 0 : 1) < ($1.kind == "frame" ? 0 : 1) }
+        guard let pageID = session.currentPage?.id else { return [] }
+        return LiveLayout.visible(on: pageID, pages: session.show.pages)
     }
 
     private var liveCanvas: some View {
@@ -915,9 +948,9 @@ struct ConsoleShell: View {
                     }
                 }
             }
-            if let draggingID, let frame = frames.first(where: { $0.id == draggingID }) {
-                let x = frame.x - originX + 8 + dragDelta.width
-                let y = frame.y - originY + 8 + dragDelta.height
+            if let preview = dragPreview {
+                let x = preview.x - originX + 8
+                let y = preview.y - originY + 8
                 Path { path in
                     path.move(to: CGPoint(x: x, y: 0))
                     path.addLine(to: CGPoint(x: x, y: 2000))
@@ -930,20 +963,81 @@ struct ConsoleShell: View {
             ForEach(frames) { frame in
                 liveItem(frame, originX: originX, originY: originY)
             }
+            if editingBoard {
+                Color.clear
+                    .frame(width: liveCanvasSize.width, height: liveCanvasSize.height)
+                    .contentShape(Rectangle())
+                    .gesture(editCanvasGesture(originX: originX, originY: originY, frames: frames))
+            }
         }
         .onDrop(of: [.plainText], isTargeted: nil) { providers, location in
-            dropPreset(providers, at: CGPoint(x: location.x + originX, y: location.y + originY), onto: nil)
+            let point = boardPoint(location, originX: originX, originY: originY)
+            dropLibrary(providers, at: point, onto: nil)
         }
     }
 
-    private func liveItem(_ frame: LiveFrame, originX: Double, originY: Double) -> some View {
+    private func boardPoint(_ location: CGPoint, originX: Double, originY: Double) -> CGPoint {
+        CGPoint(x: Double(location.x) - 8 + originX, y: Double(location.y) - 8 + originY)
+    }
+
+    private func editCanvasGesture(originX: Double, originY: Double, frames: [LiveFrame]) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if dragOrigin == nil {
+                    let start = boardPoint(value.startLocation, originX: originX, originY: originY)
+                    switch LiveLayout.hit(x: start.x, y: start.y, controls: frames, editing: true) {
+                    case .resize(let id):
+                        dragResizing = true
+                        selectedFrameID = id
+                        dragOrigin = frames.first { $0.id == id }
+                    case .body(let id):
+                        dragResizing = false
+                        selectedFrameID = id
+                        dragOrigin = frames.first { $0.id == id }
+                    case .miss:
+                        return
+                    }
+                }
+                guard let origin = dragOrigin else { return }
+                if dragResizing {
+                    dragPreview = LiveLayout.resized(
+                        origin,
+                        width: origin.width + value.translation.width,
+                        height: origin.height + value.translation.height
+                    )
+                } else {
+                    dragPreview = LiveLayout.moved(
+                        origin,
+                        x: origin.x + value.translation.width,
+                        y: origin.y + value.translation.height,
+                        among: frames
+                    )
+                }
+            }
+            .onEnded { _ in
+                if let preview = dragPreview {
+                    if dragResizing {
+                        session.resizeLiveFrame(preview.id, width: preview.width, height: preview.height)
+                    } else {
+                        session.moveLiveFrame(preview.id, x: preview.x, y: preview.y)
+                    }
+                }
+                dragPreview = nil
+                dragOrigin = nil
+                dragResizing = false
+            }
+    }
+
+    private func liveItem(_ source: LiveFrame, originX: Double, originY: Double) -> some View {
+        let frame = dragPreview?.id == source.id ? dragPreview! : source
         let width = max(8, frame.width)
         let height = max(8, frame.height)
+        let selected = selectedFrameID == frame.id
         return Group {
             if frame.kind == "frame" {
                 ZStack(alignment: .topTrailing) {
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                        .stroke(selected && editingBoard ? Color.yellow.opacity(0.8) : Color.white.opacity(0.22), lineWidth: selected && editingBoard ? 2 : 1)
                         .background(Color.white.opacity(0.03))
                         .overlay(alignment: .topLeading) {
                             Text(frame.title).font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.top, 4)
@@ -968,22 +1062,29 @@ struct ConsoleShell: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else if frame.kind == "fader" {
                 liveFader(frame)
+            } else if frame.kind == "groupMaster" {
+                liveGroupMaster(frame)
+            } else if frame.kind == "blackout" {
+                liveBlackout(frame)
             } else {
                 liveButton(frame)
             }
         }
         .frame(width: width, height: height)
         .overlay(alignment: .bottomTrailing) {
-            if editingBoard && selectedFrameID == frame.id && frame.kind != "label" {
-                Circle().fill(ConsoleTheme.back).frame(width: 12, height: 12)
-                    .gesture(DragGesture().onEnded { value in
-                        session.resizeLiveFrame(frame.id, width: frame.width + value.translation.width, height: frame.height + value.translation.height)
-                    })
+            if editingBoard && selected && frame.kind != "label" {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(ConsoleTheme.back)
+                    .frame(width: 14, height: 14)
+                    .allowsHitTesting(false)
             }
         }
-        .position(x: frame.x - originX + width / 2 + 8 + (draggingID == frame.id ? dragDelta.width : 0), y: frame.y - originY + height / 2 + 8 + (draggingID == frame.id ? dragDelta.height : 0))
-        .gesture(editDrag(frame))
-        .onTapGesture { if editingBoard { selectedFrameID = frame.id } }
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(selected && editingBoard && frame.kind != "frame" ? Color.yellow.opacity(0.9) : Color.clear, lineWidth: 2)
+        )
+        .position(x: frame.x - originX + width / 2 + 8, y: frame.y - originY + height / 2 + 8)
+        .allowsHitTesting(!editingBoard)
         .contextMenu {
             if frame.kind == "frame" {
                 Button("Deactivate all cues in this frame") { session.deactivateFrame(frame.title) }
@@ -1002,7 +1103,7 @@ struct ConsoleShell: View {
 
     private var advancedLive: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Pinned frames stay up on every page. Group masters scale a group's intensity without covering a Design override. Move in black pre-positions a cue list while the fixtures are dark.")
+            Text("Pinned frames stay up on every page. Group master faders on the board scale a group's intensity without covering a Design override. Move in black pre-positions a cue list while the fixtures are dark.")
                 .foregroundStyle(ConsoleTheme.secondary)
             if let playback = session.selectedPlayback {
                 Toggle("Move in black for \(playback.name)", isOn: Binding(
@@ -1021,13 +1122,7 @@ struct ConsoleShell: View {
                         ConsoleFader(title: frame.title, value: Binding(
                             get: { frame.level },
                             set: { session.setFrameLevel(frame.id, $0, commit: false) }
-                        ), resetValue: 1, height: 160) { session.setFrameLevel(frame.id, $0, commit: true) }
-                    }
-                    ForEach(session.show.groups.prefix(8), id: \.id) { group in
-                        ConsoleFader(title: group.name, value: Binding(
-                            get: { group.master },
-                            set: { session.setGroupMaster(group.id, $0, commit: false) }
-                        ), resetValue: 1, height: 160) { session.setGroupMaster(group.id, $0, commit: true) }
+                        ), resetValue: 1, height: 220) { session.setFrameLevel(frame.id, $0, commit: true) }
                     }
                 }
             }
@@ -1036,26 +1131,57 @@ struct ConsoleShell: View {
     }
 
     private func liveFader(_ frame: LiveFrame) -> some View {
-        ConsoleFader(
+        BoardFader(
             title: frame.title,
             value: Binding(
-                get: { session.show.playbacks.first { $0.id == frame.playbackID }?.fader ?? 1 },
-                set: { if let id = frame.playbackID { session.setFader(id, $0) } }
+                get: { session.show.playbacks.first { $0.id == frame.playbackID }?.fader ?? 0 },
+                set: { if let id = frame.playbackID { session.setBoardFader(id, $0) } }
             ),
-            resetValue: 1,
-            height: max(80, frame.height - 28)
+            tint: Color(hex: frame.color)
         )
         .onDrop(of: [.plainText], isTargeted: nil) { providers in
-            dropPreset(providers, at: .zero, onto: frame.id)
+            dropLibrary(providers, at: .zero, onto: frame.id)
         }
+    }
+
+    private func liveGroupMaster(_ frame: LiveFrame) -> some View {
+        let groupID = frame.groupID ?? ""
+        return BoardFader(
+            title: frame.title,
+            value: Binding(
+                get: { session.show.groups.first { $0.id == groupID }?.master ?? frame.level },
+                set: { session.setGroupMaster(groupID, $0, commit: false) }
+            ),
+            tint: Color(hex: frame.color),
+            onCommit: { session.setGroupMaster(groupID, $0, commit: true) }
+        )
+    }
+
+    private func liveBlackout(_ frame: LiveFrame) -> some View {
+        let on = session.snapshot?.blackout ?? false
+        return Button {
+            let action = LiveLayout.pointer(kind: "button", down: true, editing: editingBoard)
+            guard action.fire else { return }
+            session.toggleBlackout()
+        } label: {
+            Text(on ? "BLACKOUT\nON" : frame.title)
+                .font(.caption.weight(.heavy))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: frame.color).opacity(on ? 1 : 0.8)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? Color.white : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
     }
 
     private func liveButton(_ frame: LiveFrame) -> some View {
         let active = session.snapshot?.playbacks.first { $0.id == frame.playbackID }?.active == true
         let letter = session.show.hotkeys.first { $0.playbackID == frame.playbackID }?.chord.key
         return Button {
-            guard frame.kind != "flash", let id = frame.playbackID else { return }
-            session.press(id, down: true)
+            let action = LiveLayout.pointer(kind: frame.kind, down: true, editing: editingBoard)
+            guard action.fire, let id = frame.playbackID else { return }
+            session.press(id, down: action.down)
         } label: {
             HStack {
                 Text(frame.title).font(.caption.weight(.bold)).lineLimit(2)
@@ -1087,31 +1213,19 @@ struct ConsoleShell: View {
         }
         .buttonStyle(.plain)
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            guard frame.kind == "flash", heldFlash != frame.id, let id = frame.playbackID else { return }
+            let action = LiveLayout.pointer(kind: frame.kind, down: true, editing: editingBoard)
+            guard action.fire, action.down, frame.kind == "flash", heldFlash != frame.id, let id = frame.playbackID else { return }
             heldFlash = frame.id
             session.press(id, down: true)
         }.onEnded { _ in
-            guard frame.kind == "flash", let id = frame.playbackID else { return }
+            let action = LiveLayout.pointer(kind: frame.kind, down: false, editing: editingBoard)
+            guard action.fire, frame.kind == "flash", let id = frame.playbackID else { return }
             heldFlash = nil
             session.press(id, down: false)
         })
         .assignControl(HotkeyLearn(action: frame.kind == "flash" ? .flash : .toggle, mode: frame.kind == "flash" ? .hold : .toggle, playbackID: frame.playbackID, replace: true))
         .foregroundStyle(.white)
         .allowsHitTesting(!editingBoard)
-    }
-
-    private func editDrag(_ frame: LiveFrame) -> some Gesture {
-        DragGesture().onChanged { value in
-            guard editingBoard else { return }
-            draggingID = frame.id
-            selectedFrameID = frame.id
-            dragDelta = value.translation
-        }.onEnded { value in
-            guard editingBoard else { return }
-            session.moveLiveFrame(frame.id, x: frame.x + value.translation.width, y: frame.y + value.translation.height)
-            dragDelta = .zero
-            draggingID = nil
-        }
     }
 
     private func addLabel() {
@@ -1145,22 +1259,43 @@ struct ConsoleShell: View {
         session.edit { show in
             guard let page = show.pages.firstIndex(where: { $0.id == pageID }) else { return }
             let id = FixtureMath.uniqueID("frame", taken: Set(show.pages.flatMap(\.frames).map(\.id)))
+            let size = LiveLayout.defaultSize(kind: "frame")
             show.pages[page].frames.append(LiveFrame(
-                id: id, title: "Frame", kind: "frame", x: 16, y: 16, width: 280, height: 140, color: "1c2744", section: "Frame"
+                id: id, title: "Frame", kind: "frame", x: 16, y: 16, width: size.width, height: size.height, color: "1c2744", section: "Frame"
             ))
+        }
+    }
+
+    private func inspectorTitle(_ kind: String?) -> String {
+        switch kind {
+        case "frame": return "Frame"
+        case "fader", "groupMaster": return "Fader"
+        case "label": return "Label"
+        case "blackout": return "Blackout"
+        case nil: return "Live"
+        default: return "Button"
         }
     }
 
     private var liveInspector: some View {
         let frame = shownFrames.first { $0.id == selectedFrameID }
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Button").font(.headline)
+            Text(inspectorTitle(frame?.kind)).font(.headline)
             if let frame {
                 TextField("Name", text: Binding(
                     get: { frame.title },
                     set: { title in
                         session.updateLiveFrame(frame.id) { item, show in
+                            let previous = item.title
                             item.title = title
+                            if item.kind == "frame" {
+                                item.section = title
+                                for page in show.pages.indices {
+                                    for index in show.pages[page].frames.indices where show.pages[page].frames[index].section == previous {
+                                        show.pages[page].frames[index].section = title
+                                    }
+                                }
+                            }
                             if let playbackID = item.playbackID, let index = show.playbacks.firstIndex(where: { $0.id == playbackID }) {
                                 show.playbacks[index].name = title
                                 if let cueID = show.playbacks[index].cueIDs.first, let cue = show.cues.firstIndex(where: { $0.id == cueID }) {
@@ -1170,21 +1305,6 @@ struct ConsoleShell: View {
                         }
                     }
                 ))
-                Picker("Behavior", selection: Binding(
-                    get: { frame.kind },
-                    set: { kind in
-                        session.updateLiveFrame(frame.id) { item, show in
-                            item.kind = kind
-                            if let playbackID = item.playbackID, let index = show.playbacks.firstIndex(where: { $0.id == playbackID }) {
-                                show.playbacks[index].button = kind == "flash" ? .flash : .toggle
-                            }
-                        }
-                    }
-                )) {
-                    Text("Toggle").tag("button")
-                    Text("Flash").tag("flash")
-                    Text("Fader").tag("fader")
-                }
                 Stepper("Priority \(frame.priority)", value: Binding(
                     get: { frame.priority },
                     set: { value in session.updateLiveFrame(frame.id) { item, _ in item.priority = value } }
@@ -1193,14 +1313,62 @@ struct ConsoleShell: View {
                     get: { frame.alwaysOneActive },
                     set: { value in session.updateLiveFrame(frame.id) { item, _ in item.alwaysOneActive = value } }
                 ))
+                if frame.kind == "button" || frame.kind == "flash" || frame.kind == "fader" {
+                    Picker("Behavior", selection: Binding(
+                        get: { frame.kind },
+                        set: { kind in
+                            session.updateLiveFrame(frame.id) { item, show in
+                                item.kind = kind
+                                if kind == "fader" {
+                                    let floor = LiveLayout.minimumSize(kind: "fader")
+                                    item.width = max(item.width, floor.width)
+                                    item.height = max(item.height, floor.height)
+                                }
+                                if let playbackID = item.playbackID, let index = show.playbacks.firstIndex(where: { $0.id == playbackID }) {
+                                    show.playbacks[index].button = LiveLayout.behavior(kind: kind)
+                                }
+                            }
+                        }
+                    )) {
+                        Text("Toggle").tag("button")
+                        Text("Flash").tag("flash")
+                        Text("Fader").tag("fader")
+                    }
+                }
+                Toggle("Pin on every page", isOn: Binding(
+                    get: { frame.pinned },
+                    set: { value in session.updateLiveFrame(frame.id) { item, _ in item.pinned = value } }
+                ))
+                Text(frame.section.map { "In \($0). Touching buttons in this frame are exclusive." } ?? "Outside a frame.")
+                    .font(.caption)
+                    .foregroundStyle(ConsoleTheme.secondary)
                 if frame.kind == "frame" {
                     Button("Shrink wrap") { shrinkWrap(frame) }
                     Button("Step next") { step(frame, 1) }
                     Button("Deactivate all in frame") { session.deactivateFrame(frame.title) }
                 }
+                HStack(spacing: 6) {
+                    ForEach(LiveLayout.palette, id: \.self) { hex in
+                        Button {
+                            session.updateLiveFrame(frame.id) { item, _ in
+                                item.color = LiveLayout.recolored(item, color: hex).color
+                            }
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(Color.white, lineWidth: frame.color == hex ? 2 : 0))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 TextField("Color", text: Binding(
                     get: { frame.color },
-                    set: { value in session.updateLiveFrame(frame.id) { item, _ in item.color = value } }
+                    set: { value in
+                        session.updateLiveFrame(frame.id) { item, _ in
+                            item.color = LiveLayout.recolored(item, color: value).color
+                        }
+                    }
                 ))
                 if let playbackID = frame.playbackID,
                    let cueID = session.show.playbacks.first(where: { $0.id == playbackID })?.cueIDs.first,
@@ -1222,7 +1390,7 @@ struct ConsoleShell: View {
                     }
                 }
             } else {
-                Text("Select a button, fader, or frame. Drag a preset from the list onto the page to make a button.")
+                Text("Select a button, fader, or frame. Drag a preset, cue, or playback from the list onto the page to make a button.")
                     .font(.caption)
                     .foregroundStyle(ConsoleTheme.secondary)
             }
@@ -1265,29 +1433,22 @@ struct ConsoleShell: View {
         .frame(minWidth: 560)
     }
 
-    private func dropPreset(_ providers: [NSItemProvider], at point: CGPoint, onto frameID: String?) -> Bool {
+    private func dropLibrary(_ providers: [NSItemProvider], at point: CGPoint, onto frameID: String?) -> Bool {
         guard let provider = providers.first else { return false }
         provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let text = object as? String, text.hasPrefix("preset:") else { return }
-            let presetID = String(text.dropFirst("preset:".count))
+            guard let text = object as? String, let drop = LiveLayout.parseDrop(text) else { return }
             DispatchQueue.main.async {
-                if let frameID, let frame = session.show.pages.flatMap(\.frames).first(where: { $0.id == frameID }), let playbackID = frame.playbackID {
-                    session.updateLiveFrame(frameID) { item, show in
-                        guard let playback = show.playbacks.first(where: { $0.id == playbackID }),
-                              let cueIndex = show.cues.firstIndex(where: { playback.cueIDs.contains($0.id) }) else { return }
-                        if !show.cues[cueIndex].presets.contains(presetID) {
-                            show.cues[cueIndex].presets.append(presetID)
-                        }
-                        if let preset = show.presets.first(where: { $0.id == presetID }) {
-                            item.title = preset.name
-                            show.cues[cueIndex].name = preset.name
-                            for (fixture, values) in preset.fixtureValues {
-                                show.cues[cueIndex].fixtureValues[fixture] = values
-                            }
-                        }
-                    }
+                if let frameID {
+                    session.assignLiveDrop(drop, to: frameID)
+                    return
+                }
+                let frames = session.currentPage.map { LiveLayout.visible(on: $0.id, pages: session.show.pages) } ?? []
+                if case .body(let id) = LiveLayout.hit(x: point.x, y: point.y, controls: frames, editing: true),
+                   let target = frames.first(where: { $0.id == id }),
+                   target.kind == "fader" || target.kind == "button" || target.kind == "flash" {
+                    session.assignLiveDrop(drop, to: id)
                 } else {
-                    session.addLiveControl(name: "Preset", kind: "button", presetID: presetID, x: point.x, y: point.y)
+                    session.addLiveDrop(drop, x: point.x, y: point.y)
                 }
             }
         }

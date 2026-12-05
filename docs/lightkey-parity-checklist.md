@@ -22,7 +22,7 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Pages: add, rename, reorder, set priority, delete. [UG p.177–178]
 - [done] Undo and redo (Show menu) cover these edits. [UG p.44]
 - [done] Drag a preset from the palette onto the page to create a button on a free grid cell, not on top of another button. Drop it on a fader to assign that preset. [UG p.181]
-- [partial] Touching buttons in the same frame are one exclusive group. The grid snap keeps shared edges touching. [UG p.184–185]
+- [done] Touching buttons in the same frame are one exclusive group. Dropping or moving a button into a frame joins that frame, and the grid snap keeps shared edges touching. [UG p.184–185]
 - [done] Text label tool, shrink-wrap, and previous/next arrows on frames. [UG p.182–186]
 - [done] Yellow guide lines follow a button while it is dragged, and a nearby edge wins over the grid within 6 points. [UG p.184]
 - [done] Always-active checkbox in the inspector. [UG p.205]

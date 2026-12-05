@@ -1806,77 +1806,64 @@ final class ShowSession: ObservableObject {
         }
     }
 
+    func ensureLiveBoard() {
+        edit { show in
+            show = LiveLayout.ensuring(show)
+        }
+    }
+
     func addLiveControl(name: String, kind: String, presetID: String?, x: Double, y: Double) {
         guard let pageID = currentPage?.id else { return }
         edit { show in
-            guard let pageIndex = show.pages.firstIndex(where: { $0.id == pageID }) else { return }
-            let cueID = FixtureMath.uniqueID("cue", taken: Set(show.cues.map(\.id)))
-            let playbackID = FixtureMath.uniqueID("pb", taken: Set(show.playbacks.map(\.id)))
-            let preset = presetID.flatMap { id in show.presets.first { $0.id == id } }
-            let title = preset?.name ?? name
-            show.cues.append(Cue(
-                id: cueID,
-                name: title,
-                fadeIn: 0.3,
-                fadeOut: 0.3,
-                presets: preset.map { [$0.id] } ?? [],
-                fixtureValues: preset?.fixtureValues ?? [:]
-            ))
-            show.playbacks.append(Playback(
-                id: playbackID,
-                name: title,
-                priority: LiveBoardMath.rank(page: show.pages[pageIndex].priority, frame: 5, button: 5),
-                cueIDs: [cueID],
-                moveInBlack: false,
-                button: kind == "flash" ? .flash : .toggle
-            ))
-            let frameID = FixtureMath.uniqueID("btn", taken: Set(show.pages.flatMap(\.frames).map(\.id)))
-            let width = kind == "fader" ? 54.0 : 120.0
-            let height = kind == "fader" ? 160.0 : 36.0
-            let occupied = show.pages[pageIndex].frames.filter { $0.kind != "frame" }.map {
-                (x: $0.x, y: $0.y, width: $0.width, height: $0.height)
-            }
-            let spot = LiveBoardMath.place(x: x, y: y, width: width, height: height, occupied: occupied)
-            show.pages[pageIndex].frames.append(LiveFrame(
-                id: frameID,
-                title: title,
-                kind: kind,
-                playbackID: playbackID,
-                x: spot.0,
-                y: spot.1,
-                width: kind == "fader" ? 54 : 120,
-                height: kind == "fader" ? 160 : 36,
-                color: "3d6b4f"
-            ))
-            show.pages[pageIndex].playbackIDs.append(playbackID)
+            let drop = presetID.map { LiveLayout.Drop.preset($0) }
+            LiveLayout.insert(drop: drop, kind: kind, name: name, x: x, y: y, pageID: pageID, into: &show)
         }
         status = "Added \(name)"
+    }
+
+    func addLiveDrop(_ drop: LiveLayout.Drop, x: Double, y: Double) {
+        guard let pageID = currentPage?.id else { return }
+        edit { show in
+            LiveLayout.insert(drop: drop, kind: nil, name: nil, x: x, y: y, pageID: pageID, into: &show)
+        }
+        status = "Added a button"
+    }
+
+    func assignLiveDrop(_ drop: LiveLayout.Drop, to frameID: String) {
+        edit { show in
+            LiveLayout.assign(drop, to: frameID, in: &show)
+        }
+    }
+
+    /// Raises a board fader and turns its cue on the first time it leaves zero.
+    func setBoardFader(_ id: String, _ value: Double) {
+        let clamped = min(1, max(0, value))
+        let row = snapshot?.playbacks.first { $0.id == id }
+        let quiet = row?.active != true || row?.releasing == true
+        setFader(id, clamped)
+        if clamped > 0.004 && quiet {
+            press(id, down: true)
+        }
     }
 
     func moveLiveFrame(_ id: String, x: Double, y: Double) {
         edit { show in
             for page in show.pages.indices {
                 guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
-                let neighbors = show.pages[page].frames.filter { $0.id != id && $0.kind != "frame" }
-                show.pages[page].frames[index].x = snapGuide(x, guides: neighbors.map(\.x) + neighbors.map { $0.x + $0.width })
-                show.pages[page].frames[index].y = snapGuide(y, guides: neighbors.map(\.y) + neighbors.map { $0.y + $0.height })
+                let among = LiveLayout.visible(on: show.pages[page].id, pages: show.pages)
+                show.pages[page].frames[index] = LiveLayout.moved(show.pages[page].frames[index], x: x, y: y, among: among)
             }
         }
-    }
-
-    private func snapGuide(_ value: Double, guides: [Double]) -> Double {
-        if let guide = guides.min(by: { abs($0 - value) < abs($1 - value) }), abs(guide - value) <= 6 {
-            return guide
-        }
-        return LiveBoardMath.snap(value)
     }
 
     func resizeLiveFrame(_ id: String, width: Double, height: Double) {
         edit { show in
             for page in show.pages.indices {
                 guard let index = show.pages[page].frames.firstIndex(where: { $0.id == id }) else { continue }
-                show.pages[page].frames[index].width = max(LiveBoardMath.grid, LiveBoardMath.snap(width))
-                show.pages[page].frames[index].height = max(LiveBoardMath.grid, LiveBoardMath.snap(height))
+                var item = LiveLayout.resized(show.pages[page].frames[index], width: width, height: height)
+                let among = LiveLayout.visible(on: show.pages[page].id, pages: show.pages)
+                item = LiveLayout.adoptSection(item, among: among)
+                show.pages[page].frames[index] = item
             }
         }
     }

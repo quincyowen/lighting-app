@@ -596,8 +596,8 @@ public final class Engine {
     private var pageMemory: [Int: [String]] = [:]
 
     private func tiles(on page: Int?) -> [LiveTile] {
-        guard let page, let found = show.pages.first(where: { $0.id == page }) else { return [] }
-        return found.frames.compactMap { frame in
+        guard let page else { return [] }
+        return LiveLayout.visible(on: page, pages: show.pages).compactMap { frame in
             guard frame.kind != "frame", let playbackID = frame.playbackID else { return nil }
             return LiveTile(
                 id: frame.id,
