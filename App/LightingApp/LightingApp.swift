@@ -155,6 +155,7 @@ struct RootView: View {
                 }
                 window.makeKeyAndOrderFront(nil)
             }
+            if CommandLine.arguments.contains("-LightingStage") { openStageWindow() }
             guard let directory = session.exportDirectory else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 exportShots(to: directory)
@@ -265,6 +266,7 @@ struct RootView: View {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         write(DesignView().environmentObject(session).frame(width: 1440, height: 900), to: directory.appendingPathComponent("design.png"))
         write(LiveView().environmentObject(session).frame(width: 1440, height: 900), to: directory.appendingPathComponent("live.png"))
+        write(SimulatedOutputWindow().environmentObject(session).frame(width: 1440, height: 900), to: directory.appendingPathComponent("stage.png"))
     }
 
     private func write<V: View>(_ view: V, to url: URL) {
