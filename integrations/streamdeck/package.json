@@ -1,0 +1,17 @@
+{
+	"name": "lighting-app-streamdeck",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Elgato Stream Deck plugin for the Lighting App control API.",
+	"scripts": {
+		"test": "node --test"
+	},
+	"license": "MIT",
+	"dependencies": {
+		"@elgato/streamdeck": "^3.0.7"
+	},
+	"engines": {
+		"node": ">=20"
+	}
+}

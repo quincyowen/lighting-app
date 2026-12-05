@@ -1,0 +1,26 @@
+{
+	"id": "fader",
+	"items": [
+		{
+			"key": "title",
+			"type": "text",
+			"rect": [16, 10, 168, 24],
+			"font": { "size": 16, "weight": 600 },
+			"alignment": "left"
+		},
+		{
+			"key": "value",
+			"type": "text",
+			"rect": [16, 36, 168, 32],
+			"font": { "size": 26, "weight": 700 },
+			"alignment": "left"
+		},
+		{
+			"key": "indicator",
+			"type": "bar",
+			"rect": [16, 78, 168, 12],
+			"value": 0,
+			"range": { "min": 0, "max": 100 }
+		}
+	]
+}

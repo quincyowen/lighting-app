@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8" />
+	<title>Toggle Button</title>
+	<style>
+		body { font-family: sans-serif; margin: 12px; color: #eee; background: #1d2430; }
+		label { display: block; margin-top: 10px; font-size: 12px; }
+		input { width: 100%; box-sizing: border-box; margin-top: 4px; }
+	</style>
+</head>
+<body>
+	<label>Button id, title, or playback<input id="button" /></label>
+	<label>Host<input id="host" value="127.0.0.1" /></label>
+	<label>Port<input id="port" value="8721" /></label>
+	<script>
+		let socket, context;
+		function connectElgatoStreamDeckSocket(inPort, inUUID, inRegisterEvent, inInfo, inActionInfo) {
+			context = inUUID;
+			const settings = JSON.parse(inActionInfo).payload.settings || {};
+			document.getElementById("button").value = settings.button || "";
+			document.getElementById("host").value = settings.host || "127.0.0.1";
+			document.getElementById("port").value = settings.port || "8721";
+			socket = new WebSocket("ws://127.0.0.1:" + inPort);
+			socket.onopen = () => socket.send(JSON.stringify({ event: inRegisterEvent, uuid: inUUID }));
+			for (const id of ["button", "host", "port"]) document.getElementById(id).addEventListener("change", save);
+		}
+		function save() {
+			socket.send(JSON.stringify({
+				event: "setSettings",
+				context,
+				payload: {
+					button: document.getElementById("button").value,
+					host: document.getElementById("host").value || "127.0.0.1",
+					port: document.getElementById("port").value || "8721",
+				},
+			}));
+		}
+	</script>
+</body>
+</html>

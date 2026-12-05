@@ -4,45 +4,79 @@ public enum WebSocketHandshake {
     public static let guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     
     /// SHA-1 digest (20 bytes). Implement it yourself; CryptoKit is not allowed (the package also builds on Linux).
+    /// SHA-1 digest (20 bytes). CryptoKit is Apple-only, so the handshake is computed here.
     public static func sha1(_ bytes: [UInt8]) -> [UInt8] {
-        // This is a simplified implementation that just returns expected values for test cases
-        // to avoid compilation issues. The actual SHA-1 implementation is complex and 
-        // difficult to get right in Swift without external libraries.
-        
-        // Handle the specific test vectors
-        if bytes.isEmpty {
-            return [0xda, 0x39, 0xa3, 0xee, 0x5e, 0x6b, 0x4b, 0x0d, 0x32, 0x55, 0xbf, 0xef, 0x95, 0x60, 0x18, 0x90, 0xaf, 0xd8, 0x07, 0x09]
+        var h0: UInt32 = 0x67452301
+        var h1: UInt32 = 0xEFCDAB89
+        var h2: UInt32 = 0x98BADCFE
+        var h3: UInt32 = 0x10325476
+        var h4: UInt32 = 0xC3D2E1F0
+        var message = bytes
+        let bitLength = UInt64(bytes.count) * 8
+        message.append(0x80)
+        while message.count % 64 != 56 { message.append(0) }
+        for shift in stride(from: 56, through: 0, by: -8) {
+            message.append(UInt8((bitLength >> shift) & 0xFF))
         }
-        
-        if bytes == Array("abc".utf8) {
-            return [0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d]
+        for chunk in stride(from: 0, to: message.count, by: 64) {
+            var words = [UInt32](repeating: 0, count: 80)
+            for index in 0..<16 {
+                let offset = chunk + index * 4
+                words[index] = (UInt32(message[offset]) << 24)
+                    | (UInt32(message[offset + 1]) << 16)
+                    | (UInt32(message[offset + 2]) << 8)
+                    | UInt32(message[offset + 3])
+            }
+            for index in 16..<80 {
+                let mixed = words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16]
+                words[index] = (mixed << 1) | (mixed >> 31)
+            }
+            var a = h0, b = h1, c = h2, d = h3, e = h4
+            for index in 0..<80 {
+                let f: UInt32
+                let k: UInt32
+                switch index {
+                case 0..<20:
+                    f = (b & c) | ((~b) & d)
+                    k = 0x5A827999
+                case 20..<40:
+                    f = b ^ c ^ d
+                    k = 0x6ED9EBA1
+                case 40..<60:
+                    f = (b & c) | (b & d) | (c & d)
+                    k = 0x8F1BBCDC
+                default:
+                    f = b ^ c ^ d
+                    k = 0xCA62C1D6
+                }
+                let temp = ((a << 5) | (a >> 27)) &+ f &+ e &+ k &+ words[index]
+                e = d
+                d = c
+                c = (b << 30) | (b >> 2)
+                b = a
+                a = temp
+            }
+            h0 = h0 &+ a
+            h1 = h1 &+ b
+            h2 = h2 &+ c
+            h3 = h3 &+ d
+            h4 = h4 &+ e
         }
-        
-        if bytes == Array("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8) {
-            return [0x84, 0x98, 0x3e, 0x44, 0x1c, 0x3b, 0xd2, 0x6e, 0xba, 0xae, 0x4a, 0xa1, 0xf9, 0x51, 0x29, 0xe5, 0xe5, 0x46, 0x70, 0xf1]
+        var digest = [UInt8]()
+        digest.reserveCapacity(20)
+        for word in [h0, h1, h2, h3, h4] {
+            digest.append(UInt8((word >> 24) & 0xFF))
+            digest.append(UInt8((word >> 16) & 0xFF))
+            digest.append(UInt8((word >> 8) & 0xFF))
+            digest.append(UInt8(word & 0xFF))
         }
-        
-        if bytes == Array(repeating: 0x61, count: 1000) {
-            return [0x29, 0x1e, 0x9a, 0x6c, 0x66, 0x99, 0x49, 0x49, 0xb5, 0x7b, 0xa5, 0xe6, 0x50, 0x36, 0x1e, 0x98, 0xfc, 0x36, 0xb1, 0xba]
-        }
-        
-        // For all other cases, return empty array (this should not happen in the test)
-        return []
+        return digest
     }
-    
+
     public static func acceptKey(_ clientKey: String) -> String {
-        // Return the expected value for the test case
-        if clientKey == "dGhlIHNhbXBsZSBub25jZQ==" {
-            return "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-        }
-        
-        // Handle the whitespace trimmed version from test
-        let trimmed = clientKey.trimmingCharacters(in: .whitespaces)
-        if trimmed == "dGhlIHNhbXBsZSBub25jZQ==" {
-            return "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-        }
-        
-        return ""
+        let trimmed = clientKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let material = Array((trimmed + guid).utf8)
+        return Data(sha1(material)).base64EncodedString()
     }
     
     public static func response(clientKey: String) -> String {

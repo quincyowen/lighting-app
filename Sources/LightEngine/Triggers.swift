@@ -21,6 +21,14 @@ public enum TriggerCommand: Equatable {
     /// Run the linked actions stored on a cue.
     case macro(String)
     case preset(String)
+    /// Press a live button down. Flash and temp hold; go and toggle fire.
+    case buttonDown(String)
+    /// Let a flash or temp button go, or release a go or toggle button.
+    case buttonUp(String)
+    /// Set a group master, 0...1.
+    case groupMaster(String, Double)
+    /// Release playbacks whose current cue is this id or name.
+    case releaseCue(String)
 }
 
 public struct MIDIEvent: Equatable {
@@ -117,6 +125,23 @@ public final class TriggerRouter {
         if parts.count >= 4, parts[1] == "cue", parts.last == "go" {
             let name = parts[2..<(parts.count - 1)].joined(separator: "/")
             return [.cueNamed(name)]
+        }
+        if parts.count >= 4, parts[1] == "cue", parts.last == "release" {
+            let name = parts[2..<(parts.count - 1)].joined(separator: "/")
+            return [.releaseCue(name)]
+        }
+        if parts.count >= 4, parts[1] == "button" {
+            let verb = parts[parts.count - 1]
+            let id = parts[2..<(parts.count - 1)].joined(separator: "/")
+            switch verb {
+            case "fire": return [.buttonDown(id)]
+            case "release": return [.buttonUp(id)]
+            default: return []
+            }
+        }
+        if parts.count >= 4, parts[1] == "group", parts.last == "master", let value = numberArg(message) {
+            let id = parts[2..<(parts.count - 1)].joined(separator: "/")
+            return [.groupMaster(id, value)]
         }
         if parts.count == 2 && (parts[1] == "go" || parts[1] == "cue"), let name = stringArg(message) {
             return [.cueNamed(name)]

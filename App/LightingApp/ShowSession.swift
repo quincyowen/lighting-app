@@ -60,6 +60,7 @@ final class ShowSession: ObservableObject {
     private var settledProfileCopies: Set<String> = []
     @Published var midiSources = 0
     @Published var oscStatus = "OSC off"
+    @Published var controlStatus = "Control off"
 
     let persist: Bool
     let exportDirectory: URL?
@@ -70,6 +71,7 @@ final class ShowSession: ObservableObject {
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
     private let osc = OSCListener()
+    private var control: ControlServer?
     @Published private(set) var history = UndoHistory<Show>(limit: 30)
     var canUndo: Bool { history.canUndo }
     var canRedo: Bool { history.canRedo }
@@ -213,13 +215,36 @@ final class ShowSession: ObservableObject {
             host.setHotkeyFallback(globalHotkeyDefaults)
             host.setHotkeys(globalHotkeyDefaults, locked: working.hotkeysLocked)
         }
+        startControl()
         startHotkeyMonitor()
     }
 
     deinit {
         midi.stop()
         osc.stop()
+        host.setControlPush(nil)
+        control?.stop()
         stopHotkeyMonitor()
+    }
+
+    private func startControl() {
+        let engineHost = host
+        let server = ControlServer(port: ControlServer.defaultPort) { [weak engineHost] request in
+            guard let engineHost else {
+                return ControlResponse(status: 503, body: Data("{\"ok\":false,\"error\":\"stopped\"}".utf8))
+            }
+            return engineHost.control(request)
+        }
+        do {
+            try server.start()
+            control = server
+            controlStatus = "Control http://127.0.0.1:\(server.port)"
+            host.setControlPush { [weak server] event in
+                server?.publish(event)
+            }
+        } catch {
+            controlStatus = "Control failed on 127.0.0.1:\(ControlServer.defaultPort)"
+        }
     }
 
     var activeHotkeys: [HotkeyBinding] {
