@@ -1188,6 +1188,7 @@ public final class Engine {
                 lastOwners[key] = Self.programmerOwnerID
             }
         }
+        applyProgrammerEffects(&levels)
         for (key, value) in parked {
             levels[key] = value
         }
@@ -1451,6 +1452,19 @@ public final class Engine {
             for key in effect.attributes where parked[key] == nil {
                 let base = levels[key] ?? index.defaults[key] ?? 0
                 levels[key] = clamp01(base + offset)
+            }
+        }
+    }
+
+    /// Effects run before the programmer, so a value held in the programmer would hide them. Add the effect offset on top of held values too.
+    private func applyProgrammerEffects(_ levels: inout [FixtureAttribute: Double]) {
+        guard programmerEnabled && !blind else { return }
+        for effect in effects {
+            let offset = effect.sample(at: time) * effect.size
+            guard offset != 0 else { continue }
+            for key in effect.attributes where parked[key] == nil {
+                guard let held = programmerValues[key] else { continue }
+                levels[key] = clamp01(held + offset)
             }
         }
     }
