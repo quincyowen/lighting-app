@@ -1489,6 +1489,8 @@ public struct MIDIBinding: Codable, Equatable {
     public var controller: Int?
     /// CC value that selects this binding. Nil matches any value.
     public var controllerValue: Int?
+    /// When set, `note` is a program number and the binding listens for program change.
+    public var programChange: Bool
 
     public init(
         channel: Int,
@@ -1499,7 +1501,8 @@ public struct MIDIBinding: Codable, Equatable {
         velocityIsFader: Bool = false,
         livePage: Int? = nil,
         controller: Int? = nil,
-        controllerValue: Int? = nil
+        controllerValue: Int? = nil,
+        programChange: Bool = false
     ) {
         self.channel = channel
         self.note = note
@@ -1510,10 +1513,11 @@ public struct MIDIBinding: Codable, Equatable {
         self.livePage = livePage
         self.controller = controller
         self.controllerValue = controllerValue
+        self.programChange = programChange
     }
 
     private enum CodingKeys: String, CodingKey {
-        case channel, note, action, velocityIsFader, livePage, controller, controllerValue
+        case channel, note, action, velocityIsFader, livePage, controller, controllerValue, programChange
         case playbackID = "playback"
         case cueName = "cue"
     }
@@ -1529,6 +1533,21 @@ public struct MIDIBinding: Codable, Equatable {
         livePage = try c.decodeIfPresent(Int.self, forKey: .livePage)
         controller = try c.decodeIfPresent(Int.self, forKey: .controller)
         controllerValue = try c.decodeIfPresent(Int.self, forKey: .controllerValue)
+        programChange = try c.decodeIfPresent(Bool.self, forKey: .programChange) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(channel, forKey: .channel)
+        try c.encode(note, forKey: .note)
+        try c.encode(action, forKey: .action)
+        try c.encodeIfPresent(playbackID, forKey: .playbackID)
+        try c.encodeIfPresent(cueName, forKey: .cueName)
+        if velocityIsFader { try c.encode(velocityIsFader, forKey: .velocityIsFader) }
+        try c.encodeIfPresent(livePage, forKey: .livePage)
+        try c.encodeIfPresent(controller, forKey: .controller)
+        try c.encodeIfPresent(controllerValue, forKey: .controllerValue)
+        if programChange { try c.encode(programChange, forKey: .programChange) }
     }
 }
 
@@ -1593,6 +1612,18 @@ public struct ShowSettings: Codable, Equatable {
     public var mscDeviceID: Int
     /// Draw and monitor the rendered frame locally. Art-Net and sACN are not opened.
     public var simulateOutput: Bool
+    /// CoreMIDI source unique id. Empty accepts every source.
+    public var midiInputSource: String
+    /// Send note-on and note-off back out for learned button bindings.
+    public var midiButtonFeedback: Bool
+    /// `tap`, `midiClock`, or `link`. Link stays a stub until the SDK is vendored.
+    public var tempoSource: String
+    /// Scale effect speed and beat chases from the tempo source.
+    public var syncTempo: Bool
+    /// Authored tempo that effect speeds were written against. Live BPM is compared with this.
+    public var tempoReferenceBPM: Double
+    /// OSC templates for cue go/back, button fire/release, fader, and blackout.
+    public var oscTriggers: OSCTriggerAddresses
 
     public init(
         mibDelay: Double = 1,
@@ -1614,7 +1645,13 @@ public struct ShowSettings: Codable, Equatable {
         colorFavorites: [String] = [],
         liveTriggerScheme: Bool = false,
         mscDeviceID: Int = 1,
-        simulateOutput: Bool = false
+        simulateOutput: Bool = false,
+        midiInputSource: String = "",
+        midiButtonFeedback: Bool = true,
+        tempoSource: String = "tap",
+        syncTempo: Bool = false,
+        tempoReferenceBPM: Double = 120,
+        oscTriggers: OSCTriggerAddresses = .standard
     ) {
         self.mibDelay = mibDelay
         self.mibFade = mibFade
@@ -1636,12 +1673,19 @@ public struct ShowSettings: Codable, Equatable {
         self.liveTriggerScheme = liveTriggerScheme
         self.mscDeviceID = mscDeviceID
         self.simulateOutput = simulateOutput
+        self.midiInputSource = midiInputSource
+        self.midiButtonFeedback = midiButtonFeedback
+        self.tempoSource = tempoSource
+        self.syncTempo = syncTempo
+        self.tempoReferenceBPM = tempoReferenceBPM
+        self.oscTriggers = oscTriggers
     }
 
     private enum CodingKeys: String, CodingKey {
         case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
         case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode, visualizer, visualizerHost
         case clearCuesOnPageChange, colorFavorites, liveTriggerScheme, mscDeviceID, simulateOutput
+        case midiInputSource, midiButtonFeedback, tempoSource, syncTempo, tempoReferenceBPM, oscTriggers
     }
 
     public init(from decoder: Decoder) throws {
@@ -1667,6 +1711,12 @@ public struct ShowSettings: Codable, Equatable {
         liveTriggerScheme = try c.decodeIfPresent(Bool.self, forKey: .liveTriggerScheme) ?? false
         mscDeviceID = try c.decodeIfPresent(Int.self, forKey: .mscDeviceID) ?? 1
         simulateOutput = try c.decodeIfPresent(Bool.self, forKey: .simulateOutput) ?? false
+        midiInputSource = try c.decodeIfPresent(String.self, forKey: .midiInputSource) ?? ""
+        midiButtonFeedback = try c.decodeIfPresent(Bool.self, forKey: .midiButtonFeedback) ?? true
+        tempoSource = try c.decodeIfPresent(String.self, forKey: .tempoSource) ?? "tap"
+        syncTempo = try c.decodeIfPresent(Bool.self, forKey: .syncTempo) ?? false
+        tempoReferenceBPM = try c.decodeIfPresent(Double.self, forKey: .tempoReferenceBPM) ?? 120
+        oscTriggers = try c.decodeIfPresent(OSCTriggerAddresses.self, forKey: .oscTriggers) ?? .standard
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1691,6 +1741,12 @@ public struct ShowSettings: Codable, Equatable {
         if liveTriggerScheme { try c.encode(liveTriggerScheme, forKey: .liveTriggerScheme) }
         if mscDeviceID != 1 { try c.encode(mscDeviceID, forKey: .mscDeviceID) }
         if simulateOutput { try c.encode(simulateOutput, forKey: .simulateOutput) }
+        if !midiInputSource.isEmpty { try c.encode(midiInputSource, forKey: .midiInputSource) }
+        if !midiButtonFeedback { try c.encode(midiButtonFeedback, forKey: .midiButtonFeedback) }
+        if tempoSource != "tap" { try c.encode(tempoSource, forKey: .tempoSource) }
+        if syncTempo { try c.encode(syncTempo, forKey: .syncTempo) }
+        if tempoReferenceBPM != 120 { try c.encode(tempoReferenceBPM, forKey: .tempoReferenceBPM) }
+        if oscTriggers != .standard { try c.encode(oscTriggers, forKey: .oscTriggers) }
     }
 }
 

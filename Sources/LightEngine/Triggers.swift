@@ -50,12 +50,14 @@ public struct MIDILearn: Equatable {
     public var playbackID: String?
     public var cueName: String?
     public var velocityIsFader: Bool
+    public var livePage: Int?
 
-    public init(action: MIDIAction, playbackID: String? = nil, cueName: String? = nil, velocityIsFader: Bool = false) {
+    public init(action: MIDIAction, playbackID: String? = nil, cueName: String? = nil, velocityIsFader: Bool = false, livePage: Int? = nil) {
         self.action = action
         self.playbackID = playbackID
         self.cueName = cueName
         self.velocityIsFader = velocityIsFader
+        self.livePage = livePage
     }
 }
 
@@ -63,7 +65,7 @@ public struct MIDILearn: Equatable {
 ///
 /// Live MIDI ports are intentionally not opened here. CoreMIDI is Apple-only,
 /// and the macOS app (or a network bridge) feeds notes in. Learn mode arms the
-/// next note-on and stores a binding without firing it.
+/// next note, control change, or program change and stores a binding without firing it.
 public final class TriggerRouter {
     public private(set) var midi: [MIDIBinding]
     public private(set) var learning: MIDILearn?
@@ -88,20 +90,13 @@ public final class TriggerRouter {
 
     public func commands(for event: MIDIEvent, page: Int? = nil) -> [TriggerCommand] {
         if event.noteOn, let pending = learning {
-            midi.removeAll { $0.channel == event.channel && $0.note == event.note }
-            midi.append(MIDIBinding(
-                channel: event.channel,
-                note: event.note,
-                action: pending.action,
-                playbackID: pending.playbackID,
-                cueName: pending.cueName,
-                velocityIsFader: pending.velocityIsFader
-            ))
+            midi.removeAll { $0.channel == event.channel && $0.note == event.note && $0.controller == nil && !$0.programChange }
+            midi.append(MIDILearnMachine.binding(for: pending, channel: event.channel, note: event.note))
             learning = nil
             return []
         }
         let matches = midi.filter { binding in
-            guard binding.controller == nil, binding.channel == event.channel, binding.note == event.note else { return false }
+            guard binding.controller == nil, !binding.programChange, binding.channel == event.channel, binding.note == event.note else { return false }
             if let livePage = binding.livePage, livePage != page { return false }
             return true
         }
@@ -117,7 +112,15 @@ public final class TriggerRouter {
         return commands
     }
 
-    public func commands(for message: OSCMessage) -> [TriggerCommand] {
+    public func commands(for message: OSCMessage, addresses: OSCTriggerAddresses = .standard) -> [TriggerCommand] {
+        var commands = builtinOSC(message)
+        for extra in OSCTriggerMap.commands(for: message, addresses: addresses) where !commands.contains(extra) {
+            commands.append(extra)
+        }
+        return commands
+    }
+
+    private func builtinOSC(_ message: OSCMessage) -> [TriggerCommand] {
         let parts = message.address.split(separator: "/").map(String.init)
         guard let root = parts.first else { return [] }
         if ["live", "palette", "output", "beat"].contains(root) { return lightkeyCommands(for: message) }
@@ -205,11 +208,38 @@ public final class TriggerRouter {
     }
 
     public func commands(forControlChange channel: Int, controller: Int, value: Int, page: Int?) -> [TriggerCommand] {
-        midi.compactMap { binding in
+        if let pending = learning {
+            midi.removeAll { $0.channel == channel && $0.controller == controller }
+            midi.append(MIDILearnMachine.binding(for: pending, channel: channel, note: 0, controller: controller))
+            learning = nil
+            return []
+        }
+        return midi.compactMap { binding in
             guard binding.channel == channel, binding.controller == controller else { return nil }
             if let wanted = binding.controllerValue, wanted != value { return nil }
             if let livePage = binding.livePage, livePage != page { return nil }
+            if binding.velocityIsFader, binding.controllerValue == nil, let id = binding.playbackID {
+                return .fader(id, clamp01(Double(value) / 127))
+            }
             return command(for: binding, noteOn: value > 0)
+        }
+    }
+
+    public func commands(forProgramChange channel: Int, program: Int, page: Int?) -> [TriggerCommand] {
+        if let pending = learning {
+            midi.removeAll { $0.programChange && $0.channel == channel && $0.note == program }
+            var binding = MIDILearnMachine.binding(for: pending, channel: channel, note: program, programChange: true)
+            if pending.action == .page, binding.livePage == nil {
+                binding.livePage = program
+            }
+            midi.append(binding)
+            learning = nil
+            return []
+        }
+        return midi.compactMap { binding in
+            guard binding.programChange, binding.channel == channel, binding.note == program else { return nil }
+            if binding.action != .page, let livePage = binding.livePage, livePage != page { return nil }
+            return command(for: binding, noteOn: true)
         }
     }
 
