@@ -52,6 +52,7 @@ struct LightingApp: App {
                     .disabled(!session.canRedo)
                 Button("Save a Copy…") { session.saveACopy() }
                 Button("Clear Programmer") { session.clearProgrammer() }
+                Button("Import Cues from Clipboard") { session.importCuesFromClipboard() }
                 Button("Cancel MIDI Learn") { session.cancelLearn() }
                 Divider()
                 Button("Renumber Cues") { 

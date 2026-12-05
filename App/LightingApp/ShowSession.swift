@@ -911,6 +911,29 @@ final class ShowSession: ObservableObject {
         status = "Stored preset"
     }
 
+    @discardableResult func importCuesJSON(_ text: String) -> Bool {
+        let cues = ShowCueImport.decode(text)
+        if cues.isEmpty {
+            status = "No cues found in that JSON"
+            return false
+        }
+        
+        let unknown = ShowCueImport.unknownFixtures(cues, in: show)
+        let copy = ShowCueImport.merged(show, cues: cues, playbackName: ShowCueImport.songName(cues))
+        
+        if !replace(copy) {
+            return false
+        }
+        
+        status = "Imported \(cues.count) cue(s)" + (unknown.isEmpty ? "" : " (unknown fixtures: " + unknown.joined(separator: ", ") + ")")
+        return true
+    }
+    
+    func importCuesFromClipboard() {
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        importCuesJSON(text)
+    }
+
     func applyPreset(_ id: String) {
         guard !locked else { return }
         host.activatePalette(id)
