@@ -4,9 +4,9 @@ import XCTest
 final class MCPRegistryTests: XCTestCase {
     func testToolListAndDispatch() throws {
         XCTAssertEqual(MCPToolRegistry.tools.map { $0.name }, MCPToolRegistry.toolNames)
-        XCTAssertEqual(MCPToolRegistry.toolNames.count, 22)
-        XCTAssertEqual(Set(MCPToolRegistry.toolNames).count, 22)
-        XCTAssertEqual(Array(MCPToolRegistry.toolNames.suffix(9)), ["import_cues", "build_song_look", "run_effect", "list_cues", "suggest_energies", "get_dmx", "set_color_temperature", "get_stage", "cue_from_slide"])
+        XCTAssertEqual(MCPToolRegistry.toolNames.count, 23)
+        XCTAssertEqual(Set(MCPToolRegistry.toolNames).count, 23)
+        XCTAssertEqual(Array(MCPToolRegistry.toolNames.suffix(10)), ["import_cues", "build_song_look", "run_effect", "list_cues", "suggest_energies", "get_dmx", "set_color_temperature", "get_stage", "cue_from_slide", "recall_preset"])
         let e = try MCPRig.engine()
         XCTAssertEqual(MCPToolRegistry.call(e, name: "set_haze", args: ["percent": 5]), .ok("Haze 5% (fan 25%) on hz"))
         XCTAssertEqual(MCPToolRegistry.call(e, name: "list_rig", args: [:]).isError, false)
@@ -49,7 +49,7 @@ final class MCPRegistryTests: XCTestCase {
         XCTAssertFalse(MCPToolRegistry.call(e, name: "list_cues", args: [:], readOnly: true).isError)
         let open = MCPToolRegistry.server(engine: e)
         let list = MCPRig.object(open.handle(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)!)
-        XCTAssertEqual(((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 22)
+        XCTAssertEqual(((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.count, 23)
         let locked = MCPToolRegistry.server(engine: e, readOnly: true)
         let short = MCPRig.object(locked.handle(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)!)
         XCTAssertEqual(((short["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.map { $0["name"] as? String },

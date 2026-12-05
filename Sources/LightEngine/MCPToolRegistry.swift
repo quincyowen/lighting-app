@@ -33,6 +33,7 @@ public enum MCPToolRegistry {
         (MCPSetColorTemperatureTool.spec, false, MCPSetColorTemperatureTool.call),
         (MCPGetStageTool.spec, true, MCPGetStageTool.call),
         (MCPCueFromSlideTool.spec, true, MCPCueFromSlideTool.call),
+        (MCPRecallPresetTool.spec, false, MCPRecallPresetTool.call),
     ]
 
     public static var toolNames: [String] { entries.map { $0.spec.name } }
