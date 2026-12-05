@@ -47,4 +47,24 @@ extension ConsoleCommand {
         }
         return out
     }
+
+    /// Same rules, but an explicit fixture number wins over patch order. An id that is the digits still wins over both.
+    public static func fixtureIDs(_ selection: ConsoleSelection, fixtures: [Fixture]) -> [String] {
+        var byNumber: [Int: String] = [:]
+        for (index, fixture) in fixtures.enumerated() {
+            let number = fixture.number > 0 ? fixture.number : index + 1
+            if byNumber[number] == nil { byNumber[number] = fixture.id }
+        }
+        var out: [String] = []
+        for number in selection.ids {
+            let id: String?
+            if fixtures.contains(where: { $0.id == String(number) }) {
+                id = String(number)
+            } else {
+                id = byNumber[number]
+            }
+            if let id, !out.contains(id) { out.append(id) }
+        }
+        return out
+    }
 }

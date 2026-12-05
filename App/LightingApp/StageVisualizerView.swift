@@ -14,12 +14,12 @@ struct StageVisualizerView: View {
             let room = PlotMath.room(session.show)
             ZStack(alignment: .topLeading) {
                 floor(in: size)
-                ForEach(Array(session.show.fixtures.enumerated()), id: \.element.id) { index, fixture in
+                ForEach(Array(session.show.fixtures.enumerated()).filter { !$0.element.isParked }, id: \.element.id) { index, fixture in
                     let spot = StagePlacement.point(of: fixture, index: index, count: session.show.fixtures.count, room: room)
                     let live = session.rendered.fixtures.first { $0.id == fixture.id }
                     beam(fixture: fixture, live: live, spot: spot, in: size)
                 }
-                ForEach(Array(session.show.fixtures.enumerated()), id: \.element.id) { index, fixture in
+                ForEach(Array(session.show.fixtures.enumerated()).filter { !$0.element.isParked }, id: \.element.id) { index, fixture in
                     fixtureMark(fixture, index: index, room: room, in: size)
                 }
                 VStack(alignment: .leading, spacing: 4) {

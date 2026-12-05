@@ -56,8 +56,8 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 ## Plot, patch, output, assign [UG p.52–70, p.237–266, p.277–293]
 
 - [partial] Stage and house plots. Icons follow the profile. Name tags move off each other and off neighboring fixtures. Beams draw in the live color and intensity. Built-in artwork templates (audience, band, mic stands) are drawn as figures. [UG p.52–58]
-- [partial] Fixture storage strip helpers exist (StorageStrip, PlotStorage), but there is no strip UI yet. A fixture with no stage position is auto-placed, so storage needs its own flag. Plot edit mode and beam calibration are missing. Embedded photos are template ids, not image files, so the figures stand in for them. [UG p.53–70]
-- [partial] Fixture manager grid with universe tabs, search and CSV export, and a profile editor (Profile Studio). Not yet checked page by page against the guide. [UG p.237–252]
+- [partial] Storage strip under the stage plot. Fixtures carry a persisted inStorage flag, and an old show whose layer is "storage" migrates into it. Drag a fixture into the strip or back onto the plot. Stored fixtures stay patched and are hidden. Plot edit mode and beam calibration are still missing. Embedded photos are template ids, not image files, so the figures stand in for them. [UG p.53–70]
+- [partial] Fixture manager: a tab per universe with channel usage, a 512-address grid, add by type and quantity at the first free address, re-address by drag or by typing, conflict highlighting, and edits for mode, name, and number. Search and CSV export stay. Profile Studio is separate and has not been checked page by page against the guide. [UG p.237–252]
 - [partial] Art-Net and sACN settings, with a note that this show was saved for ESP Net. [UG p.253–262]
 - [partial] Right-click Assign Control learns a key, MIDI note, or OSC address. [UG p.279–280]
 - [missing] The full External Control window, feedback, and the Lightkey OSC namespace. [UG p.280–316]
