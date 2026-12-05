@@ -1573,6 +1573,12 @@ public final class Engine {
             result[key] = MergeValue(value: evaluated.value, releaseProgress: evaluated.releaseProgress)
         }
         let scale = runtime.flashHeld ? 1 : clamp01(runtime.fader)
+        if scale < 0.5 {
+            // Lightkey: on a fader, properties that cannot fade (gobo slots, wheel steps) switch at 50%.
+            for key in Array(result.keys) where !index.isIntensity(key) && !index.isFadeable(key) {
+                result.removeValue(forKey: key)
+            }
+        }
         if scale != 1 {
             for key in Array(result.keys) where index.isIntensity(key) {
                 guard var entry = result[key] else { continue }
