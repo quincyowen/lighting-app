@@ -461,6 +461,37 @@ final class ShowSession: ObservableObject {
         markDirty()
     }
 
+    /// Height in millimetres, saved with the show. Parked fixtures stay in the storage strip.
+    func setFixtureHeight(_ id: String, millimeters: Double) {
+        guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
+        var fixture = show.fixtures[index]
+        guard !fixture.isParked else { return }
+        let room = PlotMath.room(show)
+        var pose = VenueMath.millimeters(fixture, room: room, index: index, count: show.fixtures.count)
+        let clamped = min(room.heightMM, max(0, millimeters))
+        guard abs(pose.zMM - clamped) >= 0.5 else { return }
+        pose.zMM = clamped
+        VenueMath.write(pose, to: &fixture, room: room)
+        show.fixtures[index] = fixture
+        markDirty()
+    }
+
+    /// Hang direction is yaw in degrees. 0 faces downstage. A floor mount points the home beam up.
+    func setFixtureHang(_ id: String, yawDegrees: Double, floorMount: Bool) {
+        guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
+        var fixture = show.fixtures[index]
+        guard !fixture.isParked else { return }
+        let room = PlotMath.room(show)
+        var pose = VenueMath.millimeters(fixture, room: room, index: index, count: show.fixtures.count)
+        pose.yaw = StageVisualizerMath.wrapYaw(yawDegrees)
+        let yawChanged = abs((fixture.rotation ?? 0) - pose.yaw) > 0.05 || (fixture.rotation == nil && pose.yaw != 0)
+        guard yawChanged || fixture.floorMount != floorMount else { return }
+        VenueMath.write(pose, to: &fixture, room: room)
+        fixture.floorMount = floorMount
+        show.fixtures[index] = fixture
+        markDirty()
+    }
+
     func placeSelection(xMM: Double, yMM: Double) {
         guard !locked else { return }
         edit { show in

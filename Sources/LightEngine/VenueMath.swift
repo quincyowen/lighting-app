@@ -124,24 +124,41 @@ public enum VenueMath {
         fixture.beams = poses
     }
 
+    /// Rotate a venue vector by the fixture rigging. +X is stage right, +Y is downstage, +Z is up.
+    /// The matrix is the same one `matrixText` writes.
+    public static func rotate(x: Double, y: Double, z: Double, by pose: VenuePose) -> (x: Double, y: Double, z: Double) {
+        let r = orientation(pose)
+        return (
+            r.r00 * x + r.r01 * y + r.r02 * z,
+            r.r10 * x + r.r11 * y + r.r12 * z,
+            r.r20 * x + r.r21 * y + r.r22 * z
+        )
+    }
+
     /// MVR matrix, row-major 3×3 then translation. Yaw, pitch, and roll are degrees.
     public static func matrixText(_ pose: VenuePose) -> String {
+        let r = orientation(pose)
+        return "{\(n(r.r00)),\(n(r.r01)),\(n(r.r02))}{\(n(r.r10)),\(n(r.r11)),\(n(r.r12))}{\(n(r.r20)),\(n(r.r21)),\(n(r.r22))}{\(n(pose.xMM)),\(n(pose.yMM)),\(n(pose.zMM))}"
+    }
+
+    private static func orientation(_ pose: VenuePose) -> (r00: Double, r01: Double, r02: Double, r10: Double, r11: Double, r12: Double, r20: Double, r21: Double, r22: Double) {
         let yaw = pose.yaw * .pi / 180
         let pitch = pose.pitch * .pi / 180
         let roll = pose.roll * .pi / 180
         let cy = cos(yaw), sy = sin(yaw)
         let cp = cos(pitch), sp = sin(pitch)
         let cr = cos(roll), sr = sin(roll)
-        let r00 = cy * cp
-        let r01 = cy * sp * sr - sy * cr
-        let r02 = cy * sp * cr + sy * sr
-        let r10 = sy * cp
-        let r11 = sy * sp * sr + cy * cr
-        let r12 = sy * sp * cr - cy * sr
-        let r20 = -sp
-        let r21 = cp * sr
-        let r22 = cp * cr
-        return "{\(n(r00)),\(n(r01)),\(n(r02))}{\(n(r10)),\(n(r11)),\(n(r12))}{\(n(r20)),\(n(r21)),\(n(r22))}{\(n(pose.xMM)),\(n(pose.yMM)),\(n(pose.zMM))}"
+        return (
+            cy * cp,
+            cy * sp * sr - sy * cr,
+            cy * sp * cr + sy * sr,
+            sy * cp,
+            sy * sp * sr + cy * cr,
+            sy * sp * cr - cy * sr,
+            -sp,
+            cp * sr,
+            cp * cr
+        )
     }
 
     public static func pose(fromMatrix text: String) -> VenuePose? {

@@ -517,7 +517,7 @@ public struct Fixture: Codable, Equatable {
     public var stageX: Double?
     /// Vertical stage position, 0...1 from upstage to downstage.
     public var stageY: Double?
-    /// Yaw in degrees from an MVR matrix.
+    /// Yaw in degrees from an MVR matrix. The 3D stage uses this as the hang direction: 0 faces downstage.
     public var rotation: Double?
     /// Height in millimetres from an MVR matrix.
     public var heightMM: Double?
@@ -550,6 +550,8 @@ public struct Fixture: Codable, Equatable {
     public var inStorage: Bool
     /// Operator fixture number. Zero means "use patch order" so older shows keep their command-line numbers.
     public var number: Int
+    /// Stands on the deck with the home beam pointing up. False hangs from the truss, beam pointing down.
+    public var floorMount: Bool
 
     /// True when this fixture is parked off the plot. Old shows used layer id "storage" before `inStorage` existed.
     public var isParked: Bool { inStorage || layerID == "storage" }
@@ -582,7 +584,8 @@ public struct Fixture: Codable, Equatable {
         pixelsWide: Int? = nil,
         pixelsHigh: Int? = nil,
         inStorage: Bool = false,
-        number: Int = 0
+        number: Int = 0,
+        floorMount: Bool = false
     ) {
         self.id = id
         self.name = name ?? id
@@ -612,6 +615,7 @@ public struct Fixture: Codable, Equatable {
         self.pixelsHigh = pixelsHigh
         self.inStorage = inStorage
         self.number = number
+        self.floorMount = floorMount
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -619,7 +623,7 @@ public struct Fixture: Codable, Equatable {
         case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
         case xMM, yMM, zMM, pitch, roll, beams
         case disabled, sharedAddress, ignoreGrandMaster, pixelsWide, pixelsHigh
-        case inStorage, number
+        case inStorage, number, floorMount
         case typeID = "type"
         case modeID = "mode"
     }
@@ -658,6 +662,7 @@ public struct Fixture: Codable, Equatable {
             inStorage = layerID == "storage"
         }
         number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
+        floorMount = try c.decodeIfPresent(Bool.self, forKey: .floorMount) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -690,6 +695,7 @@ public struct Fixture: Codable, Equatable {
         try c.encodeIfPresent(pixelsHigh, forKey: .pixelsHigh)
         if inStorage { try c.encode(true, forKey: .inStorage) }
         if number != 0 { try c.encode(number, forKey: .number) }
+        if floorMount { try c.encode(true, forKey: .floorMount) }
     }
 }
 

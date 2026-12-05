@@ -4,11 +4,55 @@ import LightEngine
 
 /// Top-down stage. Each patched fixture sits on the plan, shows the rendered color and intensity,
 /// and a mover draws its beam. Dragging a fixture stores the new position in the show.
+private enum StageDimension: String {
+    case plan
+    case spatial
+}
+
 struct StageVisualizerView: View {
     @EnvironmentObject private var session: ShowSession
     @State private var dragOrigin: [String: CGPoint] = [:]
+    @State private var dimensional = StageDimension.plan
 
     var body: some View {
+        VStack(spacing: 0) {
+            modeBar
+            Group {
+                if dimensional == .plan {
+                    plan
+                } else {
+                    StageVisualizer3DView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityIdentifier(AX.stageVisualizer)
+    }
+
+    private var modeBar: some View {
+        HStack(spacing: 12) {
+            Text("Stage")
+                .font(.headline)
+            Text(dimensional == .plan
+                ? "Drag a fixture to place it. It snaps to a grid; hold Option to place it freely."
+                : "Drag orbits the camera. Height and hang direction are saved on the fixture.")
+                .font(.caption)
+                .foregroundStyle(ConsoleTheme.secondary)
+            Spacer()
+            Picker("Stage view", selection: $dimensional) {
+                Text("2D").tag(StageDimension.plan)
+                Text("3D").tag(StageDimension.spatial)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 140)
+            .accessibilityIdentifier(AX.stageDimension)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(ConsoleTheme.panel)
+    }
+
+    private var plan: some View {
         GeometryReader { geo in
             let size = geo.size
             let room = PlotMath.room(session.show)
@@ -26,11 +70,6 @@ struct StageVisualizerView: View {
                     fixtureMark(fixture, index: index, room: room, in: size)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Stage")
-                        .font(.headline)
-                    Text("Drag a fixture to place it. It snaps to a grid; hold Option to place it freely. The position is saved in the show.")
-                        .font(.caption)
-                        .foregroundStyle(ConsoleTheme.secondary)
                     Spacer()
                     Text("Audience")
                         .font(.caption.weight(.semibold))
@@ -41,7 +80,6 @@ struct StageVisualizerView: View {
                 .allowsHitTesting(false)
             }
         }
-        .accessibilityIdentifier(AX.stageVisualizer)
     }
 
     private func floor(in size: CGSize) -> some View {
