@@ -30,6 +30,13 @@ struct DMXMonitorView: View {
                 .font(.caption)
                 .foregroundStyle(ConsoleTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let warning = OutputStatus.warning(settings: session.show.settings, output: nil) {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("output-warning")
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(universes, id: \.self) { id in
