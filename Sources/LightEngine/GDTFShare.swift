@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// GDTF Share's public API. Each user signs in with their own account.
 /// The API documentation allows a console to log in, list revisions, and download a file.

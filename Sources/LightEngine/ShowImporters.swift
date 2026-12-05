@@ -811,19 +811,19 @@ struct ArchiveGraph {
     }
 
     func object(_ value: Any?) -> [String: Any]? {
-        guard let index = uid(value), let object = object(at: index) as? [String: Any] else { return nil }
+        guard let index = uid(value), let object = dictionaryValue(object(at: index)) else { return nil }
         return object
     }
 
     func className(_ value: Any?) -> String? {
-        guard let object = value as? [String: Any] ?? object(value) else { return nil }
+        guard let object = dictionaryValue(value) ?? object(value) else { return nil }
         guard let classObject = self.object(object["$class"]) else { return nil }
         return classObject["$classname"] as? String
     }
 
     func instances(of name: String) -> [[String: Any]] {
         objects.compactMap { value in
-            guard let object = value as? [String: Any], className(object) == name else { return nil }
+            guard let object = dictionaryValue(value), className(object) == name else { return nil }
             return object
         }
     }
@@ -831,7 +831,7 @@ struct ArchiveGraph {
     func string(_ value: Any?) -> String? {
         if let text = value as? String, text != "$null" { return text }
         if let index = uid(value), let text = object(at: index) as? String, text != "$null" { return text }
-        let record = object(value) ?? (value as? [String: Any])
+        let record = object(value) ?? dictionaryValue(value)
         if let text = record?["NS.string"] as? String, text != "$null" { return text }
         if let text = record?["NS.uuidstring"] as? String { return text }
         if let nested = record?["NS.string"], let index = uid(nested), let text = object(at: index) as? String, text != "$null" {
@@ -841,7 +841,7 @@ struct ArchiveGraph {
     }
 
     func uuidString(_ value: Any?) -> String? {
-        if let dict = value as? [String: Any], let bytes = dict["NS.uuidbytes"] as? Data {
+        if let dict = dictionaryValue(value), let bytes = dict["NS.uuidbytes"] as? Data {
             return bytes.map { String(format: "%02x", $0) }.joined()
         }
         if let text = string(value), text.count >= 32 { return text }
@@ -872,7 +872,7 @@ struct ArchiveGraph {
     }
 
     func array(_ value: Any?) -> [[String: Any]] {
-        let object = object(value) ?? (value as? [String: Any])
+        let object = object(value) ?? dictionaryValue(value)
         let list = (object?["NS.objects"] as? [Any]) ?? []
         return list.compactMap { self.object($0) }
     }
@@ -937,8 +937,21 @@ struct ArchiveGraph {
         return values
     }
 
+    /// Property lists on Linux decode dictionaries as `[AnyHashable: Any]`, which does not cast to `[String: Any]`.
+    func dictionaryValue(_ value: Any?) -> [String: Any]? {
+        if let dict = value as? [String: Any] { return dict }
+        guard let dict = value as? [AnyHashable: Any] else { return nil }
+        var result: [String: Any] = [:]
+        result.reserveCapacity(dict.count)
+        for (key, item) in dict {
+            guard let key = key as? String ?? (key.base as? String) else { continue }
+            result[key] = item
+        }
+        return result
+    }
+
     func uid(_ value: Any?) -> Int? {
-        if let dict = value as? [String: Any] {
+        if let dict = dictionaryValue(value) {
             if let number = dict["CF$UID"] as? Int { return number }
             if let number = dict["CF$UID"] as? NSNumber { return number.intValue }
         }
@@ -946,11 +959,28 @@ struct ArchiveGraph {
             if let number = dict["CF$UID"] as? Int { return number }
             if let number = dict["CF$UID"] as? NSNumber { return number.intValue }
         }
+        if let number = keyedArchiverUID(value) { return number }
         if let object = value as? NSObject {
             let text = object.description
             guard text.contains("CFKeyedArchiverUID"), let marker = text.range(of: "value = ") else { return nil }
             let digits = text[marker.upperBound...].prefix { $0.isNumber }
             return Int(digits)
+        }
+        return nil
+    }
+
+    /// Linux Foundation decodes archive UIDs as `_NSKeyedArchiverUID` and does not print the number.
+    private func keyedArchiverUID(_ value: Any?) -> Int? {
+        guard let value else { return nil }
+        let mirror = Mirror(reflecting: value)
+        let typeName = String(describing: mirror.subjectType)
+        guard typeName.contains("KeyedArchiverUID") else { return nil }
+        for child in mirror.children where child.label == "value" {
+            if let number = child.value as? Int { return number }
+            if let number = child.value as? UInt { return Int(number) }
+            if let number = child.value as? UInt32 { return Int(number) }
+            if let number = child.value as? Int32 { return Int(number) }
+            if let number = child.value as? NSNumber { return number.intValue }
         }
         return nil
     }

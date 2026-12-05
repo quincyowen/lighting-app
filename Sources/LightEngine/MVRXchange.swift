@@ -69,7 +69,11 @@ public enum MVRXchange {
     public static func exchangeOnLocalhost(file: Data, fileUUID: String) throws -> Data {
         let listener = try listenLocalhost()
         defer { close(listener.fd) }
+        #if canImport(Darwin)
         let peer = socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let peer = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
         guard peer >= 0 else { throw LightError("MVR-xchange could not open a peer socket") }
         defer { close(peer) }
         var peerAddress = sockaddr_in()
@@ -97,7 +101,11 @@ public enum MVRXchange {
     }
 
     private static func listenLocalhost() throws -> (fd: Int32, port: Int) {
+        #if canImport(Darwin)
         let listener = socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
         guard listener >= 0 else { throw LightError("MVR-xchange could not open a socket") }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
