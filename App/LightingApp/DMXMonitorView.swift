@@ -41,10 +41,14 @@ struct DMXMonitorView: View {
             Text("\(liveCount) of 512 above zero")
                 .font(.caption2)
                 .foregroundStyle(ConsoleTheme.secondary)
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 32), spacing: 2) {
-                    ForEach(1...512, id: \.self) { address in
-                        cell(address)
+            VStack(spacing: 0) {
+                Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+                    ForEach(0..<16, id: \.self) { row in
+                        GridRow {
+                            ForEach(1...32, id: \.self) { column in
+                                cell(row * 32 + column)
+                            }
+                        }
                     }
                 }
                 .padding(2)
