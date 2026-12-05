@@ -1609,6 +1609,12 @@ private struct PresetFolderList: View {
                             Button("Edit") {
                                 session.beginEditPreset(preset.id)
                             }
+                            Button("Update from programmer") {
+                                session.writeProgrammer(toPreset: preset.id, mode: .update)
+                            }
+                            Button("Merge programmer") {
+                                session.writeProgrammer(toPreset: preset.id, mode: .merge)
+                            }
                         }
                     }
                 }

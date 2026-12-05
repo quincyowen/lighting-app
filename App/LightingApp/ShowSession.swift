@@ -2068,6 +2068,18 @@ final class ShowSession: ObservableObject {
         editingPresetID = nil
     }
     
+    /// Writes the programmer into a palette preset. Update overwrites what the programmer touches; merge only adds what the preset lacks.
+    func writeProgrammer(toPreset id: String, mode: StoreMode) {
+        guard !locked else { return }
+        do {
+            let updated = try PresetUpdate.update(show: show, presetID: id, programmer: host.programmerSnapshot(), mode: mode)
+            edit { $0 = updated }
+            status = mode == .merge ? "Merged the programmer into the preset" : "Updated the preset from the programmer"
+        } catch {
+            status = "\(error)"
+        }
+    }
+    
     func cancelEditPreset() {
         // Clear programmer and editing state
         host.clearProgrammer()
