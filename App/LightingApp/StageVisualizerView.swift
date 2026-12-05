@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import LightEngine
 
@@ -24,7 +25,7 @@ struct StageVisualizerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Stage")
                         .font(.headline)
-                    Text("Drag a fixture to place it. The position is saved in the show.")
+                    Text("Drag a fixture to place it. It snaps to a grid; hold Option to place it freely. The position is saved in the show.")
                         .font(.caption)
                         .foregroundStyle(ConsoleTheme.secondary)
                     Spacer()
@@ -127,10 +128,11 @@ struct StageVisualizerView: View {
                     session.toggleFixture(fixture.id, exclusive: true)
                 }
                 let origin = dragOrigin[fixture.id] ?? .zero
-                session.dragFixtureOnStage(
+                 session.dragFixtureOnStage(
                     fixture.id,
                     x: origin.x + value.translation.width / size.width,
-                    y: origin.y + value.translation.height / size.height
+                    y: origin.y + value.translation.height / size.height,
+                    snap: NSEvent.modifierFlags.contains(.option) ? 0 : 40
                 )
             }
             .onEnded { _ in
