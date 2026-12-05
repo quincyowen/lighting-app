@@ -41,6 +41,8 @@ enum LightCtl {
                 try importFixture(invocation, kind: .ofl)
             case "import-lightkey":
                 try importFixture(invocation, kind: .lightkey)
+            case "mcp":
+                try mcp(invocation)
             default:
                 fputs("Unknown command \(invocation.command)\n\n\(helpText)\n", stderr)
                 exit(1)
@@ -92,6 +94,30 @@ private func importFixture(_ invocation: Invocation, kind: ImportKind) throws {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let encoded = try encoder.encode(type)
     print(String(data: encoded, encoding: .utf8) ?? "")
+}
+
+private func mcp(_ invocation: Invocation) throws {
+    let show = try loadShow(invocation)
+    let protocolName = (invocation.options["protocol"] ?? "loopback").lowercased()
+    let output = try makeOutput(protocolName, invocation, show)
+    let engine = try Engine(show: show, output: output)
+    engine.time = 0
+    try engine.start()
+    let readOnly = invocation.flags.contains("read-only")
+    let server = MCPToolRegistry.server(engine: engine, readOnly: readOnly)
+    fputs("MCP server for \(show.name) on stdio (\(protocolName)\(readOnly ? ", read-only" : "")). One JSON-RPC message per line.\n", stderr)
+    var buffer = Data()
+    var open = true
+    let started = Date()
+    let frame = show.settings.refreshHz > 0 ? 1.0 / show.settings.refreshHz : 1.0 / 44.0
+    while keepRunning && open {
+        engine.time = Date().timeIntervalSince(started)
+        engine.tick()
+        if let line = readLine(timeout: frame, buffer: &buffer, open: &open), let reply = server.handle(line) {
+            print(reply)
+            fflush(stdout)
+        }
+    }
 }
 
 private func run(_ invocation: Invocation) throws {
