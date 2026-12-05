@@ -705,6 +705,12 @@ public final class Engine {
         render()
     }
 
+    /// Live group-master level, or the level stored on the group when nothing has moved it. Nil when the group is unknown.
+    public func groupMasterLevel(_ id: String) -> Double? {
+        guard let group = show.groups.first(where: { $0.id == id }) else { return nil }
+        return groupMasterLive[id] ?? group.master
+    }
+
     public func setFrameLevel(_ id: String, _ value: Double) {
         frameLevelLive[id] = clamp01(value)
         render()
@@ -1922,6 +1928,10 @@ public final class Engine {
         case .effect(let id, let on): setEffectRunning(id, on)
         case .macro(let id): try runCueLinks(id)
         case .preset(let id): try recallPreset(id)
+        case .buttonDown(let id): try ControlActions.fireButton(id, engine: self)
+        case .buttonUp(let id): try ControlActions.releaseButton(id, engine: self)
+        case .groupMaster(let id, let value): try ControlActions.setGroupMaster(id, value, engine: self)
+        case .releaseCue(let name): try ControlActions.releaseCue(name, engine: self)
         }
     }
 

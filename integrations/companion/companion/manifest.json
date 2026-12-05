@@ -1,0 +1,27 @@
+{
+	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+	"type": "connection",
+	"id": "lighting-app",
+	"name": "lighting-app",
+	"shortname": "Lighting",
+	"description": "Fire cues, playbacks, and live buttons on a Lighting App console.",
+	"version": "0.1.0",
+	"license": "MIT",
+	"repository": "https://origin.cursor.com/git/sound-church/lighting-app",
+	"bugs": "https://origin.cursor.com/git/sound-church/lighting-app",
+	"maintainers": [
+		{
+			"name": "Lighting App"
+		}
+	],
+	"runtime": {
+		"type": "node26",
+		"api": "nodejs-ipc",
+		"apiVersion": "0.0.0",
+		"entrypoint": "../src/main.js"
+	},
+	"legacyIds": [],
+	"manufacturer": "Lighting App",
+	"products": ["Lighting App"],
+	"keywords": ["lighting", "dmx", "cues"]
+}

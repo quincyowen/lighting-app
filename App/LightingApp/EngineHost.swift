@@ -25,6 +25,8 @@ final class EngineHost {
     private var timer: DispatchSourceTimer?
     private var spatialPreview: CueEffect?
     private var fallbackHotkeys: [HotkeyBinding] = []
+    private var onControlPush: ((Data) -> Void)?
+    private var lastControlState: Data?
     var onFrame: ((Frame) -> Void)?
 
     init(show: Show) throws {
@@ -117,6 +119,14 @@ final class EngineHost {
 
     func command(_ body: (Engine) throws -> Void) rethrows {
         try queue.sync { try body(engine) }
+    }
+
+    func control(_ request: ControlRequest) -> ControlResponse {
+        queue.sync { ControlRouter.handle(request, engine: engine) }
+    }
+
+    func setControlPush(_ body: ((Data) -> Void)?) {
+        queue.sync { onControlPush = body }
     }
 
     func level(fixture: String, attribute: String) -> Double? {
@@ -367,6 +377,11 @@ final class EngineHost {
     private func tickOnQueue() {
         engine.time = CACurrentMediaTime() - origin
         engine.tick()
+        let event = ControlRouter.stateEnvelope(engine)
+        if event != lastControlState {
+            lastControlState = event
+            onControlPush?(event)
+        }
         let frame = makeFrame()
         let callback = onFrame
         DispatchQueue.main.async { callback?(frame) }

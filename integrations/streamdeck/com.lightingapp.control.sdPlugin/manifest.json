@@ -1,0 +1,58 @@
+{
+	"Name": "Lighting App",
+	"Version": "0.1.0.0",
+	"Author": "Lighting App",
+	"Description": "Fire cues, toggle live buttons, and ride faders.",
+	"Icon": "imgs/plugin",
+	"Category": "Lighting App",
+	"CategoryIcon": "imgs/category",
+	"UUID": "com.lightingapp.control",
+	"SDKVersion": 2,
+	"Software": { "MinimumVersion": "6.6" },
+	"CodePath": "bin/plugin.js",
+	"Nodejs": { "Version": "20" },
+	"OS": [
+		{ "Platform": "mac", "MinimumVersion": "12" },
+		{ "Platform": "windows", "MinimumVersion": "10" }
+	],
+	"Actions": [
+		{
+			"Name": "Fire Cue",
+			"UUID": "com.lightingapp.fire-cue",
+			"Icon": "imgs/fire-cue",
+			"Tooltip": "Fire a cue and show when it is active",
+			"PropertyInspectorPath": "ui/fire-cue.html",
+			"SupportedInMultiActions": true,
+			"States": [
+				{ "Image": "imgs/fire-cue", "TitleAlignment": "bottom", "FontSize": "11" },
+				{ "Image": "imgs/fire-cue-on", "TitleAlignment": "bottom", "FontSize": "11" }
+			]
+		},
+		{
+			"Name": "Toggle Button",
+			"UUID": "com.lightingapp.toggle-button",
+			"Icon": "imgs/toggle",
+			"Tooltip": "Toggle a live button and show when it is on",
+			"PropertyInspectorPath": "ui/toggle-button.html",
+			"SupportedInMultiActions": false,
+			"States": [
+				{ "Image": "imgs/toggle", "TitleAlignment": "bottom", "FontSize": "11" },
+				{ "Image": "imgs/toggle-on", "TitleAlignment": "bottom", "FontSize": "11" }
+			]
+		},
+		{
+			"Name": "Fader Dial",
+			"UUID": "com.lightingapp.fader-dial",
+			"Icon": "imgs/fader",
+			"Tooltip": "Set a playback fader and show its level",
+			"PropertyInspectorPath": "ui/fader-dial.html",
+			"Controllers": ["Encoder"],
+			"Encoder": {
+				"layout": "layouts/fader.json",
+				"TriggerDescription": "Reset the fader to full",
+				"StackColor": "#2f6f8f"
+			},
+			"States": [{ "Image": "imgs/fader" }]
+		}
+	]
+}

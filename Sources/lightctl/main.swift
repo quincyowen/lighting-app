@@ -162,6 +162,9 @@ private func run(_ invocation: Invocation) throws {
     let engine = try Engine(show: show, output: output)
     engine.time = 0
     try engine.start()
+    let gate = NSLock()
+    let control = try startControl(invocation, engine: engine, gate: gate)
+    defer { control?.stop() }
     fputs("Running \(show.name) via \(protocolName) at \(fps) Hz. \(helpHint)\n", stderr)
     fputs(engine.stageReport() + "\n", stderr)
 
@@ -179,8 +182,12 @@ private func run(_ invocation: Invocation) throws {
     while keepRunning {
         let now = Date()
         if let seconds, now.timeIntervalSince(started) >= seconds { break }
+        gate.lock()
         engine.time = now.timeIntervalSince(started)
         engine.tick()
+        let ticked = ControlRouter.stateEnvelope(engine)
+        gate.unlock()
+        control?.publish(ticked)
 
         if let hold = holdUntil, now < hold {
             // A scripted sleep is waiting. Keep refreshing output.
@@ -191,7 +198,7 @@ private func run(_ invocation: Invocation) throws {
                 if line.hasPrefix("sleep") {
                     let amount = Double(line.split(separator: " ").dropFirst().first ?? "1") ?? 1
                     holdUntil = Date().addingTimeInterval(amount)
-                } else if !handle(line, engine: engine) {
+                } else if !runLine(line, engine: engine, gate: gate, control: control) {
                     break
                 }
             }
@@ -199,7 +206,7 @@ private func run(_ invocation: Invocation) throws {
 
         if stdinOpen {
             if let line = readLine(timeout: frame, buffer: &stdinBuffer, open: &stdinOpen) {
-                if !handle(line, engine: engine) { break }
+                if !runLine(line, engine: engine, gate: gate, control: control) { break }
             }
         } else {
             var pollItem = pollfd(fd: -1, events: 0, revents: 0)
@@ -216,6 +223,29 @@ private func run(_ invocation: Invocation) throws {
         }
     }
     output.close()
+}
+
+private func startControl(_ invocation: Invocation, engine: Engine, gate: NSLock) throws -> ControlServer? {
+    if invocation.flags.contains("no-control") { return nil }
+    let port = Int(invocation.options["control-port"] ?? "") ?? ControlServer.defaultPort
+    let server = ControlServer(port: port) { request in
+        gate.lock()
+        defer { gate.unlock() }
+        return ControlRouter.handle(request, engine: engine)
+    }
+    try server.start()
+    fputs("Control http://127.0.0.1:\(server.port)  ws://127.0.0.1:\(server.port)\(ControlRouter.eventsPath)\n", stderr)
+    return server
+}
+
+@discardableResult
+private func runLine(_ line: String, engine: Engine, gate: NSLock, control: ControlServer?) -> Bool {
+    gate.lock()
+    let keep = handle(line, engine: engine)
+    let event = ControlRouter.stateEnvelope(engine)
+    gate.unlock()
+    control?.publish(event)
+    return keep
 }
 
 @discardableResult
@@ -447,6 +477,10 @@ run options:
   --port <n>            Art-Net port, default 6454
   --sacn-priority <0-200>
   --multicast           sACN multicast instead of unicast
+  --control-port <n>    local control API port, default 8721
+  --no-control          do not listen for Companion or Stream Deck
+
+The control API binds to 127.0.0.1. WebSocket state is /api/v1/events. OSC still uses the show oscPort.
 
 While running, type commands on stdin. Pages only change the view; playbacks keep outputting.
 """
