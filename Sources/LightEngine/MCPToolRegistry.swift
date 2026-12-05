@@ -31,6 +31,8 @@ public enum MCPToolRegistry {
         (MCPSuggestEnergiesTool.spec, true, MCPSuggestEnergiesTool.call),
         (MCPGetDMXTool.spec, true, MCPGetDMXTool.call),
         (MCPSetColorTemperatureTool.spec, false, MCPSetColorTemperatureTool.call),
+        (MCPGetStageTool.spec, true, MCPGetStageTool.call),
+        (MCPCueFromSlideTool.spec, true, MCPCueFromSlideTool.call),
     ]
 
     public static var toolNames: [String] { entries.map { $0.spec.name } }
