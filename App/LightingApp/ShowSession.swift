@@ -30,6 +30,8 @@ final class ShowSession: ObservableObject {
     @Published var snapshot: EngineSnapshot?
     @Published var looks: [String: FixtureLook] = [:]
     @Published var rendered = RenderedFrame.empty
+    /// Paint currently being sent to the rig, in the same 0...1 stage space as the visualizer.
+    @Published var effectPadPreview: EffectPadPreview?
     @Published var dmxUniverses: [Int: [UInt8]] = [:]
     @Published var stack: [StackRow] = []
     @Published var selectedFixtureIDs: Set<String> = []
@@ -1289,6 +1291,20 @@ final class ShowSession: ObservableObject {
     /// Effect pad output. Called every animation frame while "Send to lights" is on.
     func setPadOutput(levels: [Double], colors: [PadRGB], cols: Int, rows: Int, enabled: Bool) {
         host.command { $0.setPadOutput(levels: levels, colors: colors, cols: cols, rows: rows, enabled: enabled) }
+    }
+
+    /// Samples the finger-paint canvas onto fixture stage positions and merges that layer.
+    func setEffectPad(_ pad: EffectPad, enabled: Bool) {
+        host.command { $0.setEffectPad(pad, enabled: enabled) }
+    }
+
+    /// Saved color favorites, then any preset currently recalled on the palette layer.
+    func effectPalette() -> [PadRGB] {
+        ShowPalette.colors(
+            favorites: show.settings.colorFavorites,
+            presets: show.presets,
+            activePresetIDs: host.activePaletteIDs()
+        )
     }
 
     func setGrandMaster(_ value: Double) {

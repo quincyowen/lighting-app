@@ -105,6 +105,20 @@ For each fixture attribute, the engine picks one winner. Higher in this list alw
 
 Relative effects (sine, square, ramp) are added after the winner and before safety, so blackout still wins.
 
+### Live effect pad
+
+The effect pad is a finger-paint canvas in the same 0...1 stage space the visualizer uses. Dot mode stamps a soft disk. Swipe mode stamps the stroke and sends a wave along the flick. Burst mode stamps a core and throws particles that keep painting until they die. The buffer decays with a half-life (the trail time). The pad master scales the layer; it does not change the picture on screen.
+
+Each frame the canvas is sampled at every fixture's stage position (bilinear, the same point `StagePlacement` gives the stage view). That sample becomes a `PadOutputLayer`. `Engine.render` merges it after playbacks, palette presets, the programmer, and desk scaling, and before the grand master and blackout:
+
+- **Intensity is HTP.** The pad level, times the master, competes with the dimmer already chosen. A darker stroke does not pull a playback down.
+- **Color blends.** Red, green, and blue move toward the paint by that same post-master level: `out = underneath * (1 - w) + paint * w`. A full stroke takes the paint color. A fading trail eases back to the playback color. A dark sample leaves color alone. The older one-fixture-per-cell pad still replaces color instead of blending.
+- **Park wins.** A parked attribute is restored after the pad merges, so paint cannot cover a park. Blackout then forces intensity to 0, and the grand master scales intensity with the rest of the rig.
+
+The canvas writes the attributes `dimmer`, `red`, `green`, and `blue`.
+
+NDI is an interface only. `PixelFrameSource` is an incoming picture, `PixelFrameSink` is an outgoing one, and `NDILoopback` holds a frame in memory. `NDICanvas` paints a source onto the effect pad and publishes the canvas to a sink. Nothing links an NDI SDK.
+
 ## Timing
 
 Every cue has:
