@@ -8,7 +8,7 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 - [done] Drag the master. Double-click resets it to 100%. Click the percent and type a new value. [UG p.83]
 - [done] Group masters are the same fader, one per group, under Advanced. They scale intensity and do not cover a Design override. [MA3 group master; UG frame modifier p.205]
 - [done] A selected frame has a modifier fader of the same size. It scales the intensity of the cues in that frame. [UG p.205–208]
-- [partial] Fader buttons on the page scale that cue's intensity. Non-fadeable properties do not yet flip at 50% on these faders. [UG p.204, p.216]
+- [done] Fader buttons on the page scale that cue's intensity. Non-fadeable properties flip at 50% on these faders. [UG p.204, p.216]
 - [done] A modifier dot on each button. Drag it to scale that cue. It turns solid when it is not neutral. [UG p.217]
 
 ## Live board — edit mode [UG p.180–189]
@@ -51,13 +51,13 @@ Source: `lighting-app-notes/lightkey-manual-behavior-spec.md` (Lightkey User Gui
 
 - [done] Nested collapsible folders, a color swatch on each preset, search, and a filter for the selected fixtures. [UG p.125, p.143]
 - [done] Clicking a preset activates it above cues and under Design. Click again to turn it off. [UG p.127, p.223]
-- [missing] Preset edit/update, sequence playback in the palette, and thumbnails beyond the color swatch. [UG p.128–141]
+- [partial] Preset edit/update (Edit, then Update on the editing bar; PresetUpdate stores, updates or merges the programmer) and sequence playback in the palette. Thumbnails beyond the color swatch are still missing. [UG p.128–141]
 
 ## Plot, patch, output, assign [UG p.52–70, p.237–266, p.277–293]
 
 - [partial] Stage and house plots. Icons follow the profile. Name tags move off each other and off neighboring fixtures. Beams draw in the live color and intensity. Built-in artwork templates (audience, band, mic stands) are drawn as figures. [UG p.52–58]
-- [missing] Plot edit mode, beam calibration, and the fixture storage strip. Embedded photos are template ids, not image files, so the figures stand in for them. [UG p.53–70]
-- [missing] Fixture manager grid, universe tabs, and profile editor. [UG p.237–252]
+- [partial] Fixture storage strip helpers exist (StorageStrip, PlotStorage), but there is no strip UI yet. A fixture with no stage position is auto-placed, so storage needs its own flag. Plot edit mode and beam calibration are missing. Embedded photos are template ids, not image files, so the figures stand in for them. [UG p.53–70]
+- [partial] Fixture manager grid with universe tabs, search and CSV export, and a profile editor (Profile Studio). Not yet checked page by page against the guide. [UG p.237–252]
 - [partial] Art-Net and sACN settings, with a note that this show was saved for ESP Net. [UG p.253–262]
 - [partial] Right-click Assign Control learns a key, MIDI note, or OSC address. [UG p.279–280]
 - [missing] The full External Control window, feedback, and the Lightkey OSC namespace. [UG p.280–316]
