@@ -28,6 +28,9 @@ public enum MCPToolRegistry {
         (MCPSongLookTool.spec, true, MCPSongLookTool.call),
         (MCPRunEffectTool.spec, false, MCPRunEffectTool.call),
         (MCPListCuesTool.spec, true, MCPListCuesTool.call),
+        (MCPSuggestEnergiesTool.spec, true, MCPSuggestEnergiesTool.call),
+        (MCPGetDMXTool.spec, true, MCPGetDMXTool.call),
+        (MCPSetColorTemperatureTool.spec, false, MCPSetColorTemperatureTool.call),
     ]
 
     public static var toolNames: [String] { entries.map { $0.spec.name } }
