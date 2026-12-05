@@ -104,6 +104,7 @@ private func mcp(_ invocation: Invocation) throws {
     engine.time = 0
     try engine.start()
     let readOnly = invocation.flags.contains("read-only")
+    MCPToolRegistry.showPath = invocation.positionals.first
     let server = MCPToolRegistry.server(engine: engine, readOnly: readOnly)
     fputs("MCP server for \(show.name) on stdio (\(protocolName)\(readOnly ? ", read-only" : "")). One JSON-RPC message per line.\n", stderr)
     var buffer = Data()

@@ -1,99 +1,49 @@
 import Foundation
 
+/// The lighting tools the MCP server offers, in one table.
 public enum MCPToolRegistry {
-    public static let toolNames: [String] = [
-        "set_color",
-        "set_intensity",
-        "set_gobo",
-        "set_position",
-        "set_haze",
-        "palette_look",
-        "set_energy",
-        "build_song_cues",
-        "capture_cue",
-        "get_state",
-        "playback",
-        "list_rig",
-        "programmer"
+    /// The show file `lightctl mcp` was started with; import_cues writes into it. nil when there is none.
+    public static var showPath: String?
+
+    private typealias Entry = (spec: MCPToolSpec, readOnly: Bool, run: (Engine, [String: Any]) -> MCPToolResult)
+
+    private static let entries: [Entry] = [
+        (MCPSetColorTool.spec, false, MCPSetColorTool.call),
+        (MCPSetIntensityTool.spec, false, MCPSetIntensityTool.call),
+        (MCPSetGoboTool.spec, false, MCPSetGoboTool.call),
+        (MCPSetPositionTool.spec, false, MCPSetPositionTool.call),
+        (MCPSetHazeTool.spec, false, MCPSetHazeTool.call),
+        (MCPPaletteLookTool.spec, false, MCPPaletteLookTool.call),
+        (MCPEnergyTool.spec, false, MCPEnergyTool.call),
+        (MCPSongCuesTool.spec, true, MCPSongCuesTool.call),
+        (MCPCaptureCueTool.spec, true, MCPCaptureCueTool.call),
+        (MCPGetStateTool.spec, true, MCPGetStateTool.call),
+        (MCPPlaybackTool.spec, false, MCPPlaybackTool.call),
+        (MCPListRigTool.spec, true, MCPListRigTool.call),
+        (MCPProgrammerTool.spec, false, MCPProgrammerTool.call),
+        (MCPImportCuesTool.spec, false, { _, args in
+            guard let path = MCPToolRegistry.showPath else { return .fail("No show file: start lightctl mcp with a show file path") }
+            return MCPImportCuesTool.call(showPath: path, args)
+        }),
+        (MCPSongLookTool.spec, true, MCPSongLookTool.call),
+        (MCPRunEffectTool.spec, false, MCPRunEffectTool.call),
+        (MCPListCuesTool.spec, true, MCPListCuesTool.call),
     ]
-    
-    public static let readOnlyNames: Set<String> = [
-        "get_state",
-        "list_rig",
-        "build_song_cues",
-        "capture_cue"
-    ]
-    
-    public static var tools: [MCPToolSpec] {
-        let toolSpecs: [(MCPToolSpec, (Engine, [String: Any]) -> MCPToolResult)] = [
-            (MCPSetColorTool.spec, MCPSetColorTool.call),
-            (MCPSetIntensityTool.spec, MCPSetIntensityTool.call),
-            (MCPSetGoboTool.spec, MCPSetGoboTool.call),
-            (MCPSetPositionTool.spec, MCPSetPositionTool.call),
-            (MCPSetHazeTool.spec, MCPSetHazeTool.call),
-            (MCPPaletteLookTool.spec, MCPPaletteLookTool.call),
-            (MCPEnergyTool.spec, MCPEnergyTool.call),
-            (MCPSongCuesTool.spec, MCPSongCuesTool.call),
-            (MCPCaptureCueTool.spec, MCPCaptureCueTool.call),
-            (MCPGetStateTool.spec, MCPGetStateTool.call),
-            (MCPPlaybackTool.spec, MCPPlaybackTool.call),
-            (MCPListRigTool.spec, MCPListRigTool.call),
-            (MCPProgrammerTool.spec, MCPProgrammerTool.call)
-        ]
-        
-        return toolSpecs.map { $0.0 }
-    }
-    
+
+    public static var toolNames: [String] { entries.map { $0.spec.name } }
+    public static var readOnlyNames: Set<String> { Set(entries.filter { $0.readOnly }.map { $0.spec.name }) }
+    public static var tools: [MCPToolSpec] { entries.map { $0.spec } }
+
     public static func call(_ engine: Engine, name: String, args: [String: Any], readOnly: Bool = false) -> MCPToolResult {
-        guard toolNames.contains(name) else {
-            return .fail("Unknown tool: \(name)")
-        }
-        
-        if readOnly && !readOnlyNames.contains(name) {
-            return .fail("\(name) is disabled in read-only mode")
-        }
-        
-        switch name {
-        case "set_color":
-            return MCPSetColorTool.call(engine, args)
-        case "set_intensity":
-            return MCPSetIntensityTool.call(engine, args)
-        case "set_gobo":
-            return MCPSetGoboTool.call(engine, args)
-        case "set_position":
-            return MCPSetPositionTool.call(engine, args)
-        case "set_haze":
-            return MCPSetHazeTool.call(engine, args)
-        case "palette_look":
-            return MCPPaletteLookTool.call(engine, args)
-        case "set_energy":
-            return MCPEnergyTool.call(engine, args)
-        case "build_song_cues":
-            return MCPSongCuesTool.call(engine, args)
-        case "capture_cue":
-            return MCPCaptureCueTool.call(engine, args)
-        case "get_state":
-            return MCPGetStateTool.call(engine, args)
-        case "playback":
-            return MCPPlaybackTool.call(engine, args)
-        case "list_rig":
-            return MCPListRigTool.call(engine, args)
-        case "programmer":
-            return MCPProgrammerTool.call(engine, args)
-        default:
-            return .fail("Unknown tool: \(name)")
-        }
+        guard let entry = entries.first(where: { $0.spec.name == name }) else { return .fail("Unknown tool: \(name)") }
+        if readOnly && !entry.readOnly { return .fail("\(name) is disabled in read-only mode") }
+        return entry.run(engine, args)
     }
-    
+
     public static func server(engine: Engine, readOnly: Bool = false) -> MCPServer {
-        let toolsToUse = readOnly ? tools.filter { readOnlyNames.contains($0.name) } : tools
-        return MCPServer(
-            name: "lighting",
-            version: "0.1",
-            tools: toolsToUse,
-            handler: { name, args in
-                call(engine, name: name, args: args, readOnly: readOnly)
-            }
-        )
+        let list = readOnly ? entries.filter { $0.readOnly }.map { $0.spec } : tools
+        return MCPServer(name: "lighting", version: "0.1", tools: list) { name, args in
+            call(engine, name: name, args: args, readOnly: readOnly)
+        }
     }
 }
