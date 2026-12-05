@@ -1,11 +1,13 @@
 import SwiftUI
 import LightEngine
 
-/// Finger-paint effect pad (stub). Draws a cols x rows grid of colored cells and reports drags as 0...1 points.
+/// Finger-paint canvas. Cells are the effect-pad buffer. Markers are fixture stage positions.
+/// Drags report 0...1 points for a mouse or a finger.
 struct EffectPadView: View {
     let cols: Int
     let rows: Int
-    let colors: [PadRGB]   // cols * rows, row-major
+    let colors: [PadRGB]   // cols * rows, row-major, already scaled by the trail
+    var markers: [PadPoint] = []
     var onStroke: (Double, Double) -> Void = { _, _ in }
     var onEnd: () -> Void = {}
 
@@ -19,12 +21,20 @@ struct EffectPadView: View {
                     for c in 0..<cols {
                         let i = r * cols + c
                         let rgb = i < colors.count ? colors[i] : PadRGB(0, 0, 0)
-                        let rect = CGRect(x: CGFloat(c) * cw + 1, y: CGFloat(r) * ch + 1, width: max(0, cw - 2), height: max(0, ch - 2))
-                        context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(Color(red: rgb.r, green: rgb.g, blue: rgb.b)))
+                        let rect = CGRect(x: CGFloat(c) * cw, y: CGFloat(r) * ch, width: cw + 0.5, height: ch + 0.5)
+                        let peak = max(rgb.r, max(rgb.g, rgb.b))
+                        if peak < 0.015 { continue }
+                        context.fill(Path(rect), with: .color(Color(red: rgb.r, green: rgb.g, blue: rgb.b)))
                     }
+                }
+                for marker in markers {
+                    let center = CGPoint(x: CGFloat(marker.x) * size.width, y: CGFloat(marker.y) * size.height)
+                    let dot = CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)
+                    context.stroke(Path(ellipseIn: dot), with: .color(.white.opacity(0.85)), lineWidth: 1)
                 }
             }
             .background(Color.black)
+            .accessibilityIdentifier(AX.effectPad)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

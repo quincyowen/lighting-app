@@ -14,6 +14,9 @@ struct StageVisualizerView: View {
             let room = PlotMath.room(session.show)
             ZStack(alignment: .topLeading) {
                 floor(in: size)
+                if let preview = session.effectPadPreview {
+                    effectPaint(preview, in: size)
+                }
                 ForEach(Array(session.show.fixtures.enumerated()).filter { !$0.element.isParked }, id: \.element.id) { index, fixture in
                     let spot = StagePlacement.point(of: fixture, index: index, count: session.show.fixtures.count, room: room)
                     let live = session.rendered.fixtures.first { $0.id == fixture.id }
@@ -62,6 +65,26 @@ struct StageVisualizerView: View {
                 .padding(.bottom, 36)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
+    }
+
+    private func effectPaint(_ preview: EffectPadPreview, in size: CGSize) -> some View {
+        Canvas { context, _ in
+            guard preview.cols > 0, preview.rows > 0 else { return }
+            let cw = size.width / CGFloat(preview.cols)
+            let ch = size.height / CGFloat(preview.rows)
+            for row in 0..<preview.rows {
+                for col in 0..<preview.cols {
+                    let index = row * preview.cols + col
+                    let rgb = index < preview.colors.count ? preview.colors[index] : PadRGB(0, 0, 0)
+                    let peak = max(rgb.r, max(rgb.g, rgb.b))
+                    if peak < 0.04 { continue }
+                    let rect = CGRect(x: CGFloat(col) * cw, y: CGFloat(row) * ch, width: cw + 0.5, height: ch + 0.5)
+                    context.fill(Path(rect), with: .color(Color(red: rgb.r, green: rgb.g, blue: rgb.b)))
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
     }
 
     private func beam(fixture: Fixture, live: FixtureRender?, spot: (x: Double, y: Double), in size: CGSize) -> some View {

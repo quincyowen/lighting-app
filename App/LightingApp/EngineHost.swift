@@ -160,6 +160,10 @@ final class EngineHost {
         queue.sync { engine.paletteIsActive(id) }
     }
 
+    func activePaletteIDs() -> Set<String> {
+        queue.sync { Set(engine.activePaletteIDs()) }
+    }
+
     func overrideValue(fixture: String, attribute: String) -> Double? {
         queue.sync { programmer[FixtureAttribute(fixture: fixture, attribute: attribute)] }
     }

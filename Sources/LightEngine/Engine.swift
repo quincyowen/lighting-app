@@ -563,8 +563,27 @@ public final class Engine {
     }
 
     /// Drives fixtures from effect pad cells, mapping cells to fixtures by stage-plot position.
+    /// One fixture wins each cell. Intensity is HTP and color replaces when the cell is lit.
     public func setPadOutput(levels: [Double], colors: [PadRGB], cols: Int, rows: Int, master: Double = 1, writesColor: Bool = true, enabled: Bool = true) {
         setPadLayer(PadStageMap.layer(fixtures: show.fixtures, cols: cols, rows: rows, levels: levels, colors: colors, master: master, writesColor: writesColor, enabled: enabled))
+    }
+
+    /// Samples a finger-paint canvas at each fixture's stage position and merges that layer.
+    /// Intensity is HTP. Color blends by the pad level. See `PadColorMix.blend`.
+    public func setEffectPad(_ pad: EffectPad, enabled: Bool = true) {
+        var layer = pad.outputLayer(fixtures: show.fixtures, room: PlotMath.room(show))
+        layer.enabled = enabled
+        setPadLayer(layer)
+    }
+
+    /// Preset ids currently recalled on the palette layer, in show order.
+    public func activePaletteIDs() -> [String] {
+        show.presets.map(\.id).filter { livePresets[$0] != nil }
+    }
+
+    /// Colors the effect pad should paint with: saved favorites, then live palette presets.
+    public func activeShowPalette() -> [PadRGB] {
+        ShowPalette.colors(favorites: show.settings.colorFavorites, presets: show.presets, activePresetIDs: Set(activePaletteIDs()))
     }
 
     public func setGrandMaster(_ value: Double) {
@@ -1195,7 +1214,23 @@ public final class Engine {
             levels[key] = value
         }
         applyDesk(&levels)
-        padLayer.apply(to: &levels)
+        // The effect pad sits above playbacks and under park. Snapshot parked
+        // attributes after desk scaling, merge the pad, then put the park back
+        // so a parked channel cannot be painted over. The grand master and
+        // blackout still run below.
+        if padLayer.enabled {
+            var heldPark: [FixtureAttribute: Double] = [:]
+            heldPark.reserveCapacity(parked.count)
+            for key in parked.keys {
+                if let value = levels[key] {
+                    heldPark[key] = value
+                }
+            }
+            padLayer.apply(to: &levels)
+            for (key, value) in heldPark {
+                levels[key] = value
+            }
+        }
         if blackout || grandMaster != 1 {
             for key in levels.keys where index.isIntensity(key) {
                 if grandMaster != 1, ignoresMaster(key) { continue }
