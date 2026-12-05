@@ -70,6 +70,7 @@ public final class ArtNetOutput: DMXOutput {
         self.port = port
         self.universeOffset = universeOffset
         socket = try UDPSocket()
+        socket.setNonBlocking()
     }
 
     public func send(universes: [Int: [UInt8]], at time: Double) {
@@ -128,6 +129,7 @@ public final class SACNOutput: DMXOutput {
         self.sourceName = sourceName
         self.cid = uuidBytes(cid)
         socket = try UDPSocket()
+        socket.setNonBlocking()
         if multicast {
             try socket.setMulticastTTL(20)
         }

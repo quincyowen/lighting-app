@@ -1565,6 +1565,8 @@ public struct ShowSettings: Codable, Equatable {
     public var liveTriggerScheme: Bool
     /// MIDI Show Control device ID this console answers to (0x7F all-call always works).
     public var mscDeviceID: Int
+    /// Draw and monitor the rendered frame locally. Art-Net and sACN are not opened.
+    public var simulateOutput: Bool
 
     public init(
         mibDelay: Double = 1,
@@ -1585,7 +1587,8 @@ public struct ShowSettings: Codable, Equatable {
         clearCuesOnPageChange: Bool = false,
         colorFavorites: [String] = [],
         liveTriggerScheme: Bool = false,
-        mscDeviceID: Int = 1
+        mscDeviceID: Int = 1,
+        simulateOutput: Bool = false
     ) {
         self.mibDelay = mibDelay
         self.mibFade = mibFade
@@ -1606,12 +1609,13 @@ public struct ShowSettings: Codable, Equatable {
         self.colorFavorites = colorFavorites
         self.liveTriggerScheme = liveTriggerScheme
         self.mscDeviceID = mscDeviceID
+        self.simulateOutput = simulateOutput
     }
 
     private enum CodingKeys: String, CodingKey {
         case mibDelay, mibFade, mibThreshold, refreshHz, artNetUniverseOffset, sacnPriority, sacnSourceName
         case outputProtocol, outputHost, sacnMulticast, oscPort, storm10, adminCode, visualizer, visualizerHost
-        case clearCuesOnPageChange, colorFavorites, liveTriggerScheme, mscDeviceID
+        case clearCuesOnPageChange, colorFavorites, liveTriggerScheme, mscDeviceID, simulateOutput
     }
 
     public init(from decoder: Decoder) throws {
@@ -1636,6 +1640,7 @@ public struct ShowSettings: Codable, Equatable {
         colorFavorites = try c.decodeIfPresent([String].self, forKey: .colorFavorites) ?? []
         liveTriggerScheme = try c.decodeIfPresent(Bool.self, forKey: .liveTriggerScheme) ?? false
         mscDeviceID = try c.decodeIfPresent(Int.self, forKey: .mscDeviceID) ?? 1
+        simulateOutput = try c.decodeIfPresent(Bool.self, forKey: .simulateOutput) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1659,6 +1664,7 @@ public struct ShowSettings: Codable, Equatable {
         if !colorFavorites.isEmpty { try c.encode(colorFavorites, forKey: .colorFavorites) }
         if liveTriggerScheme { try c.encode(liveTriggerScheme, forKey: .liveTriggerScheme) }
         if mscDeviceID != 1 { try c.encode(mscDeviceID, forKey: .mscDeviceID) }
+        if simulateOutput { try c.encode(simulateOutput, forKey: .simulateOutput) }
     }
 }
 

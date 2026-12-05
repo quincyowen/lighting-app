@@ -78,7 +78,7 @@ public enum GDTFExport {
         if let manufacturer = type.manufacturer {
             opening = replacingAttribute("Manufacturer", with: manufacturer, in: opening)
         }
-        return xml[..<tag.lowerBound] + opening + xml[end...]
+        return String(xml[..<tag.lowerBound]) + opening + String(xml[end...])
     }
 
     private static func replacingAttribute(_ name: String, with value: String, in tag: String) -> String {
@@ -86,7 +86,7 @@ public enum GDTFExport {
         guard let start = tag.range(of: " \(name)=\"") else { return tag }
         let valueStart = start.upperBound
         guard let finish = tag[valueStart...].firstIndex(of: "\"") else { return tag }
-        return tag[..<valueStart] + escaped + tag[finish...]
+        return String(tag[..<valueStart]) + escaped + String(tag[finish...])
     }
 
     public static func json(_ type: FixtureType) throws -> Data {

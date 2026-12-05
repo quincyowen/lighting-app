@@ -59,6 +59,8 @@ public final class Engine {
     public private(set) var currentPage: Int?
     public private(set) var programmerEnabled = false
     public private(set) var universes: [Int: [UInt8]] = [:]
+    /// Last rendered stage picture and DMX buffers. Nil until the first render.
+    public private(set) var rendered: RenderedFrame?
     public let stream = StateStream()
     public let triggers: TriggerRouter
 
@@ -1206,6 +1208,7 @@ public final class Engine {
         lastFinal = levels
         if freeze, hasRendered {
             output.send(universes: universes, at: time)
+            publishRendered(universes: universes)
             stream.publish(makeSnapshot())
             return
         }
@@ -1213,8 +1216,21 @@ public final class Engine {
         universes = buffers
         hasRendered = true
         output.send(universes: buffers, at: time)
+        publishRendered(universes: buffers)
         let snapshot = makeSnapshot()
         stream.publish(snapshot)
+    }
+
+    private func publishRendered(universes: [Int: [UInt8]]) {
+        rendered = RenderedFrame.capture(
+            show: show,
+            time: time,
+            grandMaster: grandMaster,
+            blackout: blackout,
+            levels: finalLevels,
+            owners: lastOwners,
+            universes: universes
+        )
     }
 
     private func renderBuffers(_ levels: [FixtureAttribute: Double]) -> [Int: [UInt8]] {

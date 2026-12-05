@@ -1,4 +1,10 @@
 import Foundation
+#if os(Linux) && canImport(FoundationEssentials)
+import FoundationEssentials
+#endif
+#if os(Linux) && canImport(FoundationInternationalization)
+import FoundationInternationalization
+#endif
 
 /// Text field style for fade and delay times: accepts "2.5", "2.5s", "1:30", "1:02:03".
 /// Display keeps up to 3 decimals so a 0.25 s fade is not rounded when the field commits.

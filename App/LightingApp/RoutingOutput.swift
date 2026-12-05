@@ -30,71 +30,50 @@ final class RoutingOutput: DMXOutput {
     func close() { inner.close() }
 
     var lastError: String? {
+        if let guarded = inner as? GuardedOutput { return guarded.lastError }
         if let artnet = inner as? ArtNetOutput { return artnet.lastError }
         if let sacn = inner as? SACNOutput { return sacn.lastError }
         return nil
     }
 
     var loopback: LoopbackOutput? { inner as? LoopbackOutput }
+
+    /// Universes after the Storm10 port map, which is what a node would receive.
+    var capturedUniverses: [Int: [UInt8]] {
+        if let loopback { return loopback.universes }
+        if let simulated = inner as? SimulatedOutput { return simulated.universes }
+        if let guarded = inner as? GuardedOutput { return guarded.capture.universes }
+        return [:]
+    }
 }
 
 enum OutputFactory {
-    static func make(for show: Show) throws -> RoutingOutput {
+    /// Never throws. A missing address, a refused socket, or Simulated output keeps the frame on this Mac.
+    static func make(for show: Show) -> RoutingOutput {
         var map: [Int: Int] = [:]
         for entry in show.settings.storm10 where entry.universe >= 1 {
             map[entry.universe] = min(10, max(1, entry.port))
         }
-        let mirror = try visualizer(for: show)
-        switch show.settings.outputProtocol {
-        case .loopback:
-            return RoutingOutput(inner: LoopbackOutput(), universeMap: map, mirror: mirror)
-        case .artnet:
-            let host = show.settings.outputHost.trimmingCharacters(in: .whitespaces)
-            guard IPv4.isValid(host) else {
-                throw LightError("Art-Net needs an IPv4 address. Leave the protocol on loopback to send nothing.")
-            }
-            let artnet = try ArtNetOutput(
-                host: host,
-                port: ArtNet.port,
-                universeOffset: show.settings.artNetUniverseOffset
-            )
-            return RoutingOutput(inner: artnet, universeMap: map, mirror: mirror)
-        case .sacn:
-            let priority = UInt8(min(200, max(0, show.settings.sacnPriority)))
-            if show.settings.sacnMulticast {
-                let sacn = try SACNOutput(
-                    multicast: true,
-                    priority: priority,
-                    sourceName: show.settings.sacnSourceName
-                )
-                return RoutingOutput(inner: sacn, universeMap: map, mirror: mirror)
-            }
-            let host = show.settings.outputHost.trimmingCharacters(in: .whitespaces)
-            guard IPv4.isValid(host) else {
-                throw LightError("sACN unicast needs an IPv4 address, or turn multicast on.")
-            }
-            let sacn = try SACNOutput(
-                host: host,
-                multicast: false,
-                priority: priority,
-                sourceName: show.settings.sacnSourceName
-            )
-            return RoutingOutput(inner: sacn, universeMap: map, mirror: mirror)
-        }
+        let mirror = visualizer(for: show)
+        let inner = DeskOutput.open(show.settings)
+        return RoutingOutput(inner: inner, universeMap: map, mirror: mirror)
     }
 
     /// Art-Net universe 0 is show universe 1. sACN uses the show universe number. Neither is remapped onto the Storm10.
-    private static func visualizer(for show: Show) throws -> DMXOutput? {
+    /// A bad visualizer address is skipped. It does not stop the desk.
+    private static func visualizer(for show: Show) -> DMXOutput? {
         let host = show.settings.visualizerHost.trimmingCharacters(in: .whitespaces)
+        guard IPKind.kind(host) != "invalid" else { return nil }
         switch show.settings.visualizer {
         case .none:
             return nil
         case .artnet:
-            guard IPv4.isValid(host) else { throw LightError("The visualizer needs an IPv4 address.") }
-            return try ArtNetOutput(host: host, port: ArtNet.port, universeOffset: -1)
+            guard let artnet = try? ArtNetOutput(host: host, port: ArtNet.port, universeOffset: -1) else { return nil }
+            return DeskOutput.guarding(artnet, note: "Visualizer Art-Net \(host)")
         case .sacn:
-            guard IPv4.isValid(host) else { throw LightError("The visualizer needs an IPv4 address.") }
-            return try SACNOutput(host: host, multicast: false, priority: UInt8(min(200, max(0, show.settings.sacnPriority))), sourceName: show.settings.sacnSourceName)
+            let priority = UInt8(min(200, max(0, show.settings.sacnPriority)))
+            guard let sacn = try? SACNOutput(host: host, multicast: false, priority: priority, sourceName: show.settings.sacnSourceName) else { return nil }
+            return DeskOutput.guarding(sacn, note: "Visualizer sACN \(host)")
         }
     }
 }

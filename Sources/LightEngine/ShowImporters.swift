@@ -948,9 +948,20 @@ struct ArchiveGraph {
         }
         if let object = value as? NSObject {
             let text = object.description
-            guard text.contains("CFKeyedArchiverUID"), let marker = text.range(of: "value = ") else { return nil }
-            let digits = text[marker.upperBound...].prefix { $0.isNumber }
-            return Int(digits)
+            if text.contains("CFKeyedArchiverUID"), let marker = text.range(of: "value = ") {
+                let digits = text[marker.upperBound...].prefix { $0.isNumber }
+                return Int(digits)
+            }
+            // Linux Foundation decodes CF$UID as _NSKeyedArchiverUID and omits the number from description.
+            let typeName = NSStringFromClass(type(of: object))
+            if typeName.contains("KeyedArchiverUID") {
+                for child in Mirror(reflecting: object).children where child.label == "value" {
+                    if let number = child.value as? UInt32 { return Int(number) }
+                    if let number = child.value as? Int { return number }
+                    if let number = child.value as? UInt { return Int(number) }
+                    if let number = child.value as? NSNumber { return number.intValue }
+                }
+            }
         }
         return nil
     }

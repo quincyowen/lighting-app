@@ -23,6 +23,13 @@ final class UDPSocket {
         }
     }
 
+    /// A send to a missing node returns at once instead of stalling the frame clock.
+    func setNonBlocking() {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags < 0 { return }
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+    }
+
     func setReuseAddress() throws {
         try setInt(SOL_SOCKET, SO_REUSEADDR, 1)
     }
