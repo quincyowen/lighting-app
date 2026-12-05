@@ -1093,6 +1093,55 @@ final class ShowSession: ObservableObject {
         replace(copy)
     }
 
+    /// One step: a new cue on the current list, named, then the programmer is cleared so Go can play it.
+    func recordProgrammer(named name: String, fade: Double) {
+        guard !locked else { return }
+        var snapshot: [String: [String: Double]] = [:]
+        perform { snapshot = $0.programmerSnapshot() }
+        do {
+            let recorded = try OperatorCue.record(
+                show: show,
+                programmer: snapshot,
+                name: name,
+                fade: fade,
+                playbackID: selectedPlaybackID
+            )
+            guard installRecorded(recorded.show) else { return }
+            selectedPlaybackID = recorded.playbackID
+            selectedCueID = recorded.cueID
+            clearProgrammer()
+            status = "Recorded \(recorded.name). Programmer cleared."
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    /// Update overwrites attributes the programmer is touching. Merge keeps values the cue already stores.
+    func applyProgrammer(_ mode: StoreMode) {
+        guard !locked else { return }
+        guard let cueID = selectedCueID else {
+            status = "Select a cue to update, or record a new one."
+            return
+        }
+        var snapshot: [String: [String: Double]] = [:]
+        perform { snapshot = $0.programmerSnapshot() }
+        do {
+            let updated = try OperatorCue.apply(show: show, cueID: cueID, programmer: snapshot, mode: mode)
+            guard installRecorded(updated) else { return }
+            let label = mode == .merge ? "Merged into" : "Updated"
+            let cueName = show.cues.first { $0.id == cueID }?.name ?? cueID
+            status = "\(label) \(cueName)"
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
+    private func installRecorded(_ copy: Show) -> Bool {
+        guard copy != show else { return false }
+        if !applyingHistory { history.record(show) }
+        return replace(copy)
+    }
+
     func deleteSelectedCue() {
         guard !locked, let cueID = selectedCueID else { return }
         var copy = show
@@ -1433,15 +1482,25 @@ final class ShowSession: ObservableObject {
         status = "Programming unlocked."
     }
 
+    /// Puts the stock personalities on a show that has none, so Patch can add a fixture without an import.
+    func ensureStockLibrary() {
+        guard !locked else { return }
+        let seeded = FixtureTemplates.installingStock(into: show)
+        guard seeded != show else { return }
+        if !applyingHistory { history.record(show) }
+        _ = replace(seeded)
+        status = "Built-in fixtures are ready to patch"
+    }
+
     func newShow() {
-        let fresh = Show(
+        let fresh = FixtureTemplates.installingStock(into: Show(
             name: "Untitled Show",
             fixtureTypes: [],
             fixtures: [],
             cues: [],
             playbacks: [],
             pages: [Page(id: 1, name: "Main", playbackIDs: [])]
-        )
+        ))
         do {
             try host.install(fresh)
             show = fresh

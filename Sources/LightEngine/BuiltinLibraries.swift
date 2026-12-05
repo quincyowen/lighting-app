@@ -202,6 +202,23 @@ public enum FixtureTemplates {
         all.first { $0.id == id }
     }
 
+    /// Personalities File > New Show can patch with no import: a dimmer, an RGB par, an RGBW par, and a wash mover.
+    public static let stockIDs = ["dimmer", "par-rgb", "par-rgbw", "mh-wash"]
+
+    public static var stock: [FixtureType] {
+        stockIDs.compactMap { named($0) }
+    }
+
+    /// Adds any missing stock personalities. Types already in the show are left as they are.
+    public static func installingStock(into show: Show) -> Show {
+        var copy = show
+        let present = Set(copy.fixtureTypes.map(\.id))
+        for type in stock where !present.contains(type.id) {
+            copy.fixtureTypes.append(type)
+        }
+        return copy
+    }
+
     private static func par(id: String, name: String, channels: [(String, AttributeKind)], withDimmer: Bool) -> FixtureType {
         var list: [ChannelDef] = []
         if withDimmer {

@@ -141,10 +141,21 @@ struct PatchList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("Add fixture") { adding = true }
+                Button("Add fixture") {
+                    session.ensureStockLibrary()
+                    adding = true
+                }
                     .accessibilityIdentifier(AX.addFixture)
-                    .disabled(session.show.fixtureTypes.isEmpty)
                 Button("Delete") { session.deleteSelectedFixtures() }
+                    .disabled(session.selectedFixtureIDs.isEmpty)
+            }
+            .buttonStyle(ConsoleChipStyle(selected: false))
+            HStack {
+                Button("Select all") {
+                    session.selectedFixtureIDs = Set(session.show.fixtures.map(\.id))
+                }
+                .disabled(session.show.fixtures.isEmpty)
+                Button("Select none") { session.selectedFixtureIDs = [] }
                     .disabled(session.selectedFixtureIDs.isEmpty)
             }
             .buttonStyle(ConsoleChipStyle(selected: false))
@@ -154,7 +165,7 @@ struct PatchList: View {
             }
             .buttonStyle(ConsoleChipStyle(selected: false))
             if session.show.fixtures.isEmpty {
-                Text("Import an Open Fixture Library file or a CSV, then patch fixtures onto a universe.")
+                Text("New shows include a dimmer, an RGB par, an RGBW par, and a moving head. Add a fixture to patch one. Import JSON or CSV for anything else.")
                     .font(.callout)
                     .foregroundStyle(ConsoleTheme.secondary)
             }
@@ -454,8 +465,13 @@ struct PropertiesPane: View {
                 Text("Properties")
                     .font(.headline)
                 if session.selectedFixtureIDs.isEmpty {
-                    Text("Select a fixture on the stage or in the patch.")
+                    Text("Select a fixture on the stage or in the patch. Select all grabs the whole patch.")
                         .foregroundStyle(ConsoleTheme.secondary)
+                    Button("Select all") {
+                        session.selectedFixtureIDs = Set(session.show.fixtures.map(\.id))
+                    }
+                    .buttonStyle(ConsoleChipStyle(selected: false))
+                    .disabled(session.show.fixtures.isEmpty)
                 } else {
                     Text(selectionTitle)
                         .font(.subheadline.weight(.semibold))
@@ -512,8 +528,16 @@ struct PropertiesPane: View {
                             .toggleStyle(.checkbox)
                     }
                     HStack {
+                        Button("Record cue") { session.recordProgrammer(named: "", fade: 2) }
+                            .disabled(!session.programmerOn)
+                            .accessibilityIdentifier("record-cue")
                         Button("Store to cue") { session.storeIntoSelectedCue() }
+                        Button("Update") { session.applyProgrammer(.update) }
+                            .disabled(!session.programmerOn || session.selectedCueID == nil)
+                        Button("Merge") { session.applyProgrammer(.merge) }
+                            .disabled(!session.programmerOn || session.selectedCueID == nil)
                         Button("Clear") { session.clearProgrammer() }
+                            .disabled(!session.programmerOn)
                     }
                     .buttonStyle(ConsoleChipStyle(selected: true))
                     if session.programmerOn {
@@ -694,6 +718,8 @@ struct ExtraSlider: View {
 
 struct CueEditor: View {
     @EnvironmentObject private var session: ShowSession
+    @State private var recordName = ""
+    @State private var recordFade = 2.0
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -788,7 +814,9 @@ struct CueEditor: View {
     @ViewBuilder
     private var detail: some View {
         ScrollView {
-            if let playback = session.selectedPlayback {
+            VStack(alignment: .leading, spacing: 8) {
+                recordBar
+                if let playback = session.selectedPlayback {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         TextField("List name", text: playbackName(playback.id))
@@ -826,12 +854,55 @@ struct CueEditor: View {
                     }
                 }
                 .padding(8)
-            } else {
-                Text("Add a cue list to start programming.")
-                    .foregroundStyle(ConsoleTheme.secondary)
-                    .padding(8)
+                } else {
+                    Text("Record a look to make the first cue list, or use New above.")
+                        .foregroundStyle(ConsoleTheme.secondary)
+                        .padding(8)
+                }
             }
+            .padding(8)
         }
+    }
+
+    private var recordBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Record").font(.caption.weight(.bold))
+            HStack {
+                TextField("Cue name", text: $recordName, prompt: Text(nextCueName))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("record-cue-name")
+                Stepper(value: $recordFade, in: 0...60, step: 0.5) {
+                    Text("Fade \(String(format: "%.1f", recordFade)) s")
+                        .frame(width: 88, alignment: .leading)
+                }
+            }
+            HStack {
+                Button("Record cue") {
+                    session.recordProgrammer(named: recordName, fade: recordFade)
+                    recordName = ""
+                }
+                .disabled(session.locked || !session.programmerOn)
+                .accessibilityIdentifier("record-cue")
+                Button("Update") { session.applyProgrammer(.update) }
+                    .disabled(session.locked || !session.programmerOn || session.selectedCueID == nil)
+                Button("Merge") { session.applyProgrammer(.merge) }
+                    .disabled(session.locked || !session.programmerOn || session.selectedCueID == nil)
+                Button("Clear programmer") { session.clearProgrammer() }
+                    .disabled(!session.programmerOn)
+            }
+            .buttonStyle(ConsoleChipStyle(selected: false))
+            Text(session.programmerOn
+                 ? "Record makes a new cue from the programmer, names it, and clears the programmer so Go can fade it in."
+                 : "Select fixtures, set a level or a color, then name the cue and record it.")
+                .font(.caption2)
+                .foregroundStyle(ConsoleTheme.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+    }
+
+    private var nextCueName: String {
+        "Cue \(session.show.cues.count + 1)"
     }
 
     private func cueForm(_ cue: Cue) -> some View {
