@@ -106,14 +106,15 @@ public final class Engine {
     private var cueModifiers: [String: LookModifier] = [:]
     private var livePresets: [String: [FixtureAttribute: Double]] = [:]
     private var sequencePlayers: [String: SequencePlayer] = [:]
-    private var tap = TapTempo()
     private var goGuards: [String: GoProtect] = [:]
     /// Seconds during which a second protected GO on the same playback is ignored. 0 = off.
     public var goProtectWindow: Double = 0
     private var pickupPicked: [String: Bool] = [:]
     private var pickupLast: [String: Double] = [:]
-    private var midiClockTicks = 0
-    private var midiClockStarted: Double?
+    private var midiButtonSent: [String: Bool] = [:]
+    public var tempo: TempoClock
+    public var syncTempo: Bool
+    public var tempoReferenceBPM: Double
     /// Last OS2L (VirtualDJ) state. A beat with a BPM above 0 also sets tapBPM.
     public private(set) var os2l = OS2LState()
 
@@ -132,7 +133,9 @@ public final class Engine {
         currentPage = show.pages.first?.id
         hotkeys = HotkeyRouter(bindings: show.hotkeys, locked: show.hotkeysLocked)
         tapBPM = show.tapBPM
-        tap = TapTempo(bpm: show.tapBPM)
+        tempo = TempoClock(bpm: show.tapBPM, kind: TempoClock.Kind(rawValue: show.settings.tempoSource) ?? .tap)
+        syncTempo = show.settings.syncTempo
+        tempoReferenceBPM = show.settings.tempoReferenceBPM > 0 ? show.settings.tempoReferenceBPM : 120
     }
 
     public func setHotkeys(_ bindings: [HotkeyBinding], locked: Bool) {
@@ -321,6 +324,11 @@ public final class Engine {
     }
 
     public func tick() {
+        if tempo.kind == .link, tempo.link.isRunning, tempo.link.bpm > 0 {
+            tapBPM = min(300, max(20, tempo.link.bpm))
+        } else if tempo.kind == .midiClock, tempo.midiClock.hasTempo {
+            tapBPM = tempo.midiClock.bpm
+        }
         fireDueLinks()
         advanceHolds()
         advanceSequences()
@@ -802,9 +810,20 @@ public final class Engine {
     }
 
     public func tapTempo() -> Double {
-        tapBPM = tap.tap(at: time)
+        tapBPM = tempo.tap.tap(at: time)
         log("Tap \(Int(tapBPM.rounded())) BPM")
         return tapBPM
+    }
+
+    public func setTempoSource(_ kind: TempoClock.Kind) {
+        tempo.kind = kind
+    }
+
+    public func setLinkTempo(bpm: Double, beat: Double, running: Bool) {
+        tempo.link.set(bpm: bpm, beat: beat, running: running)
+        if tempo.kind == .link, running {
+            tapBPM = min(300, max(20, tempo.link.bpm))
+        }
     }
 
     public func ingestMIDI(_ bytes: [UInt8]) {
@@ -816,17 +835,17 @@ public final class Engine {
             case .control(let channel, let controller, let value):
                 _ = try? handleMIDIControl(channel: channel, controller: controller, value: value)
             case .clock:
-                midiClockTicks += 1
-                if midiClockTicks % 24 == 0 {
-                    if let start = midiClockStarted, time - start > 0.05 {
-                        tapBPM = min(300, max(20, 60 / (time - start)))
-                    }
-                    midiClockStarted = time
+                tempo.midiClock.pulse(at: time)
+                if tempo.kind != .link, tempo.midiClock.hasTempo {
+                    tapBPM = tempo.midiClock.bpm
                 }
-            case .start, .stop:
-                midiClockTicks = 0
-                midiClockStarted = nil
-            case .program, .pitch:
+            case .start:
+                tempo.midiClock.start(at: time)
+            case .stop:
+                tempo.midiClock.stop()
+            case .program(let channel, let program):
+                try? handleProgramChange(channel: channel, program: program)
+            case .pitch:
                 break
             }
         }
@@ -928,6 +947,11 @@ public final class Engine {
 
     @discardableResult
     public func handleMIDIControl(channel: Int, controller: Int, value: Int) throws -> HotkeyEventResult {
+        if triggers.learning != nil {
+            let learned = triggers.commands(forControlChange: channel, controller: controller, value: value, page: currentPage)
+            for command in learned { try perform(command) }
+            return HotkeyEventResult(commands: learned, bindings: hotkeys.bindings, learned: false, learning: false)
+        }
         let down = value > 0
         if hotkeys.capture(.midiCC(channel: channel, number: controller), down: true) {
             return HotkeyEventResult(commands: [], bindings: hotkeys.bindings, learned: true, learning: false)
@@ -943,12 +967,20 @@ public final class Engine {
     }
 
     public func handleProgramChange(channel: Int, program: Int) throws {
+        if triggers.learning != nil {
+            _ = triggers.commands(forProgramChange: channel, program: program, page: currentPage)
+            return
+        }
         var handled = false
-        for binding in show.midi where binding.action == .page && binding.channel == channel && binding.note == program {
+        for binding in triggers.midi where binding.action == .page && !binding.programChange && binding.channel == channel && binding.note == program {
             if let page = binding.livePage {
                 try setPage(page)
                 handled = true
             }
+        }
+        for command in triggers.commands(forProgramChange: channel, program: program, page: currentPage) {
+            try perform(command)
+            handled = true
         }
         if !handled, show.settings.liveTriggerScheme, channel == 16,
            let action = LiveTriggerMIDI.decode([0xCF, UInt8(clamping: program)]) {
@@ -1081,7 +1113,7 @@ public final class Engine {
             let matched = hotkeys.commands(matching: .osc(address), down: down, value: nil)
             commands.append(contentsOf: matched)
             for command in matched { try perform(command) }
-            for command in triggers.commands(for: message) {
+            for command in triggers.commands(for: message, addresses: show.settings.oscTriggers) {
                 try perform(command)
                 commands.append(command)
             }
@@ -1148,6 +1180,66 @@ public final class Engine {
 
     public func resetMIDIFeedback() {
         midiFeedbackSent = [:]
+        midiButtonSent = [:]
+    }
+
+    /// Note on/off for learned button bindings whose on-state changed since the last call.
+    public func midiButtonFeedback() -> [[UInt8]] {
+        var current: [String: (channel: Int, note: Int, on: Bool)] = [:]
+        for binding in triggers.midi {
+            guard binding.controller == nil, !binding.programChange else { continue }
+            switch binding.action {
+            case .go, .toggle, .flash, .temp, .cue, .back, .release:
+                break
+            case .blackout, .page:
+                continue
+            }
+            let on = buttonBindingIsOn(binding)
+            let key = "\(binding.channel):\(binding.note)"
+            if let existing = current[key] {
+                current[key] = (existing.channel, existing.note, existing.on || on)
+            } else {
+                current[key] = (binding.channel, binding.note, on)
+            }
+        }
+        var emitted: [[UInt8]] = []
+        for key in current.keys.sorted() {
+            guard let item = current[key], midiButtonSent[key] != item.on else { continue }
+            emitted.append(MIDIFeedback.note(channel: item.channel, note: item.note, on: item.on))
+        }
+        for key in midiButtonSent.keys where current[key] == nil {
+            let parts = key.split(separator: ":")
+            guard parts.count == 2, let channel = Int(parts[0]), let note = Int(parts[1]) else { continue }
+            emitted.append(MIDIFeedback.note(channel: channel, note: note, on: false))
+        }
+        midiButtonSent = current.mapValues(\.on)
+        return emitted
+    }
+
+    private func buttonBindingIsOn(_ binding: MIDIBinding) -> Bool {
+        if let id = binding.playbackID, let runtime = runtimes[id] {
+            return runtime.active && !runtime.releasing
+        }
+        if let name = binding.cueName, !name.isEmpty {
+            for playback in show.playbacks {
+                guard let runtime = runtimes[playback.id], runtime.active, !runtime.releasing,
+                      let index = runtime.cueIndex, playback.cueIDs.indices.contains(index) else { continue }
+                let cueID = playback.cueIDs[index]
+                if cueID == name || self.index.cues[cueID]?.name == name { return true }
+            }
+        }
+        return false
+    }
+
+    private func effectSampleTime() -> Double {
+        tempo.advance(to: time)
+        return TempoSync.effectTime(
+            wall: time,
+            beat: tempo.activeBeat,
+            referenceBPM: tempoReferenceBPM,
+            synced: syncTempo,
+            running: tempo.activeRunning
+        )
     }
 
     // MARK: Readback
@@ -1469,7 +1561,7 @@ public final class Engine {
                     modes: modes,
                     groups: show.groups,
                     room: room,
-                    time: time
+                    time: effectSampleTime()
                 )
                 for (key, value) in sampled where parked[key] == nil {
                     if let owner = lastOwners[key], priority(of: owner) > playback.priority { continue }
@@ -1489,7 +1581,7 @@ public final class Engine {
             }
         }
         let room = show.scene?.room ?? .default
-        let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, groups: show.groups, room: room, time: time)
+        let sampled = EffectSampler.values(effect, fixtures: show.fixtures, modes: modes, groups: show.groups, room: room, time: effectSampleTime())
         for (key, value) in sampled where parked[key] == nil && index.slots[key] != nil {
             levels[key] = value
             lastOwners[key] = Self.previewOwnerID
@@ -1504,7 +1596,7 @@ public final class Engine {
 
     private func applyEffects(_ levels: inout [FixtureAttribute: Double]) {
         for effect in effects {
-            let offset = effect.sample(at: time) * effect.size
+            let offset = effect.sample(at: effectSampleTime()) * effect.size
             guard offset != 0 else { continue }
             for key in effect.attributes where parked[key] == nil {
                 let base = levels[key] ?? index.defaults[key] ?? 0
@@ -1517,7 +1609,7 @@ public final class Engine {
     private func applyProgrammerEffects(_ levels: inout [FixtureAttribute: Double]) {
         guard programmerEnabled && !blind else { return }
         for effect in effects {
-            let offset = effect.sample(at: time) * effect.size
+            let offset = effect.sample(at: effectSampleTime()) * effect.size
             guard offset != 0 else { continue }
             for key in effect.attributes where parked[key] == nil {
                 guard let held = programmerValues[key] else { continue }

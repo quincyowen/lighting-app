@@ -28,6 +28,7 @@ final class EngineHost {
     private var onControlPush: ((Data) -> Void)?
     private var lastControlState: Data?
     var onFrame: ((Frame) -> Void)?
+    private var onMIDIFeedback: (([[UInt8]]) -> Void)?
 
     init(show: Show) throws {
         let output = OutputFactory.make(for: show)
@@ -127,6 +128,10 @@ final class EngineHost {
 
     func setControlPush(_ body: ((Data) -> Void)?) {
         queue.sync { onControlPush = body }
+    }
+
+    func setMIDIFeedback(_ body: (([[UInt8]]) -> Void)?) {
+        queue.sync { onMIDIFeedback = body }
     }
 
     func level(fixture: String, attribute: String) -> Double? {
@@ -377,6 +382,8 @@ final class EngineHost {
     private func tickOnQueue() {
         engine.time = CACurrentMediaTime() - origin
         engine.tick()
+        let feedback = engine.midiButtonFeedback()
+        if !feedback.isEmpty { onMIDIFeedback?(feedback) }
         let event = ControlRouter.stateEnvelope(engine)
         if event != lastControlState {
             lastControlState = event
@@ -404,7 +411,7 @@ final class EngineHost {
     private func learningText() -> String? {
         guard let pending = engine.triggers.learning else { return nil }
         let target = pending.playbackID ?? pending.cueName ?? pending.action.rawValue
-        return "MIDI learn \(pending.action.rawValue) for \(target). Play a note."
+        return "MIDI learn \(pending.action.rawValue) for \(target). Send a note, CC, or program change."
     }
 
     private func looks() -> [String: FixtureLook] {

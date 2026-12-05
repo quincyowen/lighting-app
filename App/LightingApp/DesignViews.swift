@@ -12,6 +12,7 @@ enum DesignSection: String, CaseIterable, Identifiable {
     case grid = "Grid"
     case desk = "Desk"
     case output = "Output"
+    case triggers = "Triggers"
     var id: String { rawValue }
 }
 
@@ -28,6 +29,8 @@ struct DesignView: View {
                 Group {
                     if section == .output {
                         OutputPane()
+                    } else if section == .triggers {
+                        TriggersPane()
                     } else if section == .profiles {
                         ProfileStudio()
                     } else if section == .plot {
@@ -73,7 +76,13 @@ struct DesignView: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    ForEach([DesignSection.profiles, .plot, .grid, .desk, .output]) { item in
+                    ForEach([DesignSection.profiles, .plot, .grid, .desk]) { item in
+                        Button(item.rawValue) { section = item }
+                            .buttonStyle(ConsoleChipStyle(selected: section == item))
+                    }
+                }
+                HStack(spacing: 6) {
+                    ForEach([DesignSection.output, .triggers]) { item in
                         Button(item.rawValue) { section = item }
                             .buttonStyle(ConsoleChipStyle(selected: section == item))
                     }

@@ -109,6 +109,8 @@ public enum ControlRouter {
         "POST /api/v1/groups/master",
         "POST /api/v1/groups/:id/master",
         "POST /api/v1/blackout",
+        "GET /api/v1/triggers",
+        "POST /api/v1/tempo",
     ]
 
     public static func handle(_ request: ControlRequest, engine: Engine, token: String = "") -> ControlResponse {
@@ -137,6 +139,8 @@ public enum ControlRouter {
                 return ok(state(engine).buttons)
             case ("GET", "/api/v1/groups"):
                 return ok(state(engine).groups)
+            case ("GET", "/api/v1/triggers"):
+                return ok(triggers(engine))
             case ("GET", eventsPath):
                 return ok(IndexBits(websocket: eventsPath, hint: "Upgrade this request to a WebSocket for state pushes."))
             default:
@@ -297,6 +301,22 @@ public enum ControlRouter {
             engine.setBlackout(on)
             return ack(engine)
         }
+        if path == "/api/v1/tempo" {
+            if let source = payload.source, let kind = TempoClock.Kind(rawValue: source) {
+                engine.setTempoSource(kind)
+            }
+            if payload.bpm != nil || payload.beat != nil {
+                if payload.source == nil { engine.setTempoSource(.link) }
+                engine.setLinkTempo(
+                    bpm: payload.bpm ?? engine.tempo.link.bpm,
+                    beat: payload.beat ?? engine.tempo.link.beat,
+                    running: true
+                )
+            }
+            if payload.tap == true { _ = engine.tapTempo() }
+            if let sync = payload.sync { engine.syncTempo = sync }
+            return ack(engine)
+        }
         switch path {
         case "/api/v1/cues/fire":
             try ControlActions.fireCue(try identifier(payload, query), engine: engine)
@@ -367,6 +387,27 @@ public enum ControlRouter {
     private static func queryBool(_ text: String?) -> Bool? {
         guard let text else { return nil }
         return !["0", "false", "off", "no"].contains(text.lowercased())
+    }
+
+    public static func triggers(_ engine: Engine) -> ControlTriggerList {
+        ControlTriggerList(
+            midi: engine.triggers.midi.map { binding in
+                ControlMIDIMap(
+                    channel: binding.channel,
+                    action: binding.action.rawValue,
+                    target: binding.playbackID ?? binding.cueName ?? binding.livePage.map(String.init) ?? "",
+                    summary: MIDIBindingText.line(binding)
+                )
+            },
+            osc: engine.show.settings.oscTriggers,
+            tempoSource: engine.tempo.kind.rawValue,
+            bpm: engine.tapBPM,
+            beat: engine.tempo.activeBeat,
+            syncEffects: engine.syncTempo,
+            linkAvailable: LinkTempoSource.sdkVendored,
+            linkNote: LinkTempoSource.unavailableReason,
+            midiSource: engine.show.settings.midiInputSource
+        )
     }
 
     private static func ack(_ engine: Engine) -> ControlResponse {
@@ -537,10 +578,63 @@ private struct IndexBits: Encodable {
     var endpoints: [String] = ControlRouter.endpoints
 }
 
+public struct ControlMIDIMap: Codable, Equatable {
+    public var channel: Int
+    public var action: String
+    public var target: String
+    public var summary: String
+
+    public init(channel: Int, action: String, target: String, summary: String) {
+        self.channel = channel
+        self.action = action
+        self.target = target
+        self.summary = summary
+    }
+}
+
+public struct ControlTriggerList: Codable, Equatable {
+    public var midi: [ControlMIDIMap]
+    public var osc: OSCTriggerAddresses
+    public var tempoSource: String
+    public var bpm: Double
+    public var beat: Double
+    public var syncEffects: Bool
+    public var linkAvailable: Bool
+    public var linkNote: String
+    public var midiSource: String
+
+    public init(
+        midi: [ControlMIDIMap],
+        osc: OSCTriggerAddresses,
+        tempoSource: String,
+        bpm: Double,
+        beat: Double,
+        syncEffects: Bool,
+        linkAvailable: Bool,
+        linkNote: String,
+        midiSource: String
+    ) {
+        self.midi = midi
+        self.osc = osc
+        self.tempoSource = tempoSource
+        self.bpm = bpm
+        self.beat = beat
+        self.syncEffects = syncEffects
+        self.linkAvailable = linkAvailable
+        self.linkNote = linkNote
+        self.midiSource = midiSource
+    }
+}
+
 private struct Payload {
     var id: String?
     var level: Double?
     var on: Bool?
+    var source: String?
+    var tap: Bool?
+    var bpm: Double?
+    var beat: Double?
+    var sync: Bool?
 
     init(_ data: Data) {
         guard !data.isEmpty,
@@ -548,6 +642,11 @@ private struct Payload {
         if let id = object["id"] as? String { self.id = id }
         self.level = Self.number(object["level"])
         self.on = Self.bool(object["on"])
+        if let source = object["source"] as? String { self.source = source }
+        self.tap = Self.bool(object["tap"])
+        self.bpm = Self.number(object["bpm"])
+        self.beat = Self.number(object["beat"])
+        self.sync = Self.bool(object["sync"])
     }
 
     private static func number(_ value: Any?) -> Double? {

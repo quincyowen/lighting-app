@@ -124,6 +124,17 @@ struct LiveView: View {
         .foregroundStyle(active ? Color.black : ConsoleTheme.text)
         .gesture(press(playback.id))
         .assignControl(HotkeyLearn(action: .go, playbackID: playback.id))
+        .contextMenu {
+            if !session.locked {
+                Button("Learn MIDI for this button") {
+                    let action = MIDIAction(rawValue: playback.button.rawValue) ?? .toggle
+                    session.learn(action: action, playback: playback.id)
+                }
+                Button("Learn MIDI for this fader") {
+                    session.learn(action: .go, playback: playback.id, velocityIsFader: true)
+                }
+            }
+        }
         .accessibilityLabel(playback.name)
         .accessibilityIdentifier("playback-\(playback.id)")
         .accessibilityAddTraits(.isButton)
@@ -175,6 +186,13 @@ struct LiveView: View {
             Button("BACK") { session.back() }
                 .buttonStyle(TransportStyle(color: ConsoleTheme.back))
                 .accessibilityIdentifier(AX.back)
+            Button("Learn cue") {
+                if let cue = session.show.cues.first(where: { $0.id == session.selectedCueID }) {
+                    session.learn(action: .cue, playback: session.selectedPlaybackID, cue: cue.name)
+                }
+            }
+            .buttonStyle(ConsoleChipStyle(selected: false))
+            .disabled(session.locked || session.selectedCueID == nil)
             Button("GO") { session.go() }
                 .buttonStyle(TransportStyle(color: ConsoleTheme.go))
                 .accessibilityIdentifier(AX.go)
@@ -202,6 +220,13 @@ struct LiveView: View {
                         tint: ConsoleTheme.playback(playback.id, order: session.playbackOrder)
                     )
                     .assignControl(HotkeyLearn(action: .fader, playbackID: playback.id, level: 1))
+                    .contextMenu {
+                        if !session.locked {
+                            Button("Learn MIDI for this fader") {
+                                session.learn(action: .go, playback: playback.id, velocityIsFader: true)
+                            }
+                        }
+                    }
                 }
                 VerticalFader(
                     title: "Master",

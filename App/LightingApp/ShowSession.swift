@@ -61,6 +61,7 @@ final class ShowSession: ObservableObject {
     private var pendingProfileUpdate: ProfileUpdatePlan?
     private var settledProfileCopies: Set<String> = []
     @Published var midiSources = 0
+    @Published var midiSourceChoices: [MIDISourceChoice] = []
     @Published var oscStatus = "OSC off"
     @Published var mcpStatus = ""
     @Published var controlStatus = "Control off"
@@ -75,6 +76,7 @@ final class ShowSession: ObservableObject {
     private var saveItem: DispatchWorkItem?
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
+    private let midiOut = MIDIOutput()
     private let osc = OSCListener()
     private var control: ControlServer?
     @Published private(set) var history = UndoHistory<Show>(limit: 30)
@@ -203,8 +205,20 @@ final class ShowSession: ObservableObject {
         midi.onSourcesChanged = { [weak self] count in
             Task { @MainActor in self?.midiSources = count }
         }
+        midi.onSourceList = { [weak self] list in
+            Task { @MainActor in self?.midiSourceChoices = list }
+        }
+        midi.selectedSource = working.settings.midiInputSource
         midi.start()
         midiSources = midi.sourceCount
+        midiSourceChoices = midi.sources
+        midiOut.start()
+        host.setMIDIFeedback { [weak self] packets in
+            Task { @MainActor in
+                guard let self, self.show.settings.midiButtonFeedback else { return }
+                self.midiOut.send(packets)
+            }
+        }
         osc.onPacket = { [weak self] data in
             Task { @MainActor in
                 guard let result = self?.host.handleOSC(data) else { return }
@@ -242,6 +256,7 @@ final class ShowSession: ObservableObject {
 
     deinit {
         midi.stop()
+        midiOut.stop()
         osc.stop()
         host.setControlPush(nil)
         control?.stop()
@@ -1518,9 +1533,9 @@ final class ShowSession: ObservableObject {
         markDirty()
     }
 
-    func learn(action: MIDIAction, playback: String? = nil, cue: String? = nil) {
+    func learn(action: MIDIAction, playback: String? = nil, cue: String? = nil, velocityIsFader: Bool = false, livePage: Int? = nil) {
         guard !locked else { return }
-        host.learn(MIDILearn(action: action, playbackID: playback, cueName: cue))
+        host.learn(MIDILearn(action: action, playbackID: playback, cueName: cue, velocityIsFader: velocityIsFader, livePage: livePage))
         publishNow()
     }
 
@@ -1547,6 +1562,7 @@ final class ShowSession: ObservableObject {
         copy.settings = settings
         let previousPort = oscPort
         replace(copy)
+        midi.selectedSource = copy.settings.midiInputSource
         if copy.settings.oscPort != previousPort {
             oscPort = copy.settings.oscPort
             osc.start(port: oscPort)
