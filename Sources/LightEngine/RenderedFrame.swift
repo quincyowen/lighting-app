@@ -37,6 +37,10 @@ public struct FixtureRender: Codable, Equatable, Identifiable {
     public var mover: Bool
     public var owner: String?
     public var beam: BeamAim
+    /// Zoom channel, 0...1. Zero when the mode has no zoom.
+    public var zoom: Double
+    /// Gobo channel, 0...1. Zero when the mode has no gobo. The 3D stage narrows the beam with this.
+    public var gobo: Double
 
     public init(
         id: String,
@@ -51,7 +55,9 @@ public struct FixtureRender: Codable, Equatable, Identifiable {
         tilt: Double,
         mover: Bool,
         owner: String?,
-        beam: BeamAim
+        beam: BeamAim,
+        zoom: Double = 0,
+        gobo: Double = 0
     ) {
         self.id = id
         self.name = name
@@ -66,6 +72,50 @@ public struct FixtureRender: Codable, Equatable, Identifiable {
         self.mover = mover
         self.owner = owner
         self.beam = beam
+        self.zoom = zoom
+        self.gobo = gobo
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, stageX, stageY, red, green, blue, dimmer, pan, tilt, mover, owner, beam, zoom, gobo
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        stageX = try c.decodeIfPresent(Double.self, forKey: .stageX) ?? 0
+        stageY = try c.decodeIfPresent(Double.self, forKey: .stageY) ?? 0
+        red = try c.decodeIfPresent(Double.self, forKey: .red) ?? 1
+        green = try c.decodeIfPresent(Double.self, forKey: .green) ?? 1
+        blue = try c.decodeIfPresent(Double.self, forKey: .blue) ?? 1
+        dimmer = try c.decodeIfPresent(Double.self, forKey: .dimmer) ?? 0
+        pan = try c.decodeIfPresent(Double.self, forKey: .pan) ?? 0.5
+        tilt = try c.decodeIfPresent(Double.self, forKey: .tilt) ?? 0.5
+        mover = try c.decodeIfPresent(Bool.self, forKey: .mover) ?? false
+        owner = try c.decodeIfPresent(String.self, forKey: .owner)
+        beam = try c.decodeIfPresent(BeamAim.self, forKey: .beam) ?? BeamAim.aim(pan: pan, tilt: tilt, mover: mover)
+        zoom = try c.decodeIfPresent(Double.self, forKey: .zoom) ?? 0
+        gobo = try c.decodeIfPresent(Double.self, forKey: .gobo) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(stageX, forKey: .stageX)
+        try c.encode(stageY, forKey: .stageY)
+        try c.encode(red, forKey: .red)
+        try c.encode(green, forKey: .green)
+        try c.encode(blue, forKey: .blue)
+        try c.encode(dimmer, forKey: .dimmer)
+        try c.encode(pan, forKey: .pan)
+        try c.encode(tilt, forKey: .tilt)
+        try c.encode(mover, forKey: .mover)
+        try c.encodeIfPresent(owner, forKey: .owner)
+        try c.encode(beam, forKey: .beam)
+        try c.encode(zoom, forKey: .zoom)
+        try c.encode(gobo, forKey: .gobo)
     }
 }
 
@@ -141,9 +191,13 @@ public struct RenderedFrame: Codable, Equatable {
             let dimmer = value(levels, fixture, dimmerChannel)
             let panChannel = named(channels, ["pan"])
             let tiltChannel = named(channels, ["tilt"])
+            let zoomChannel = named(channels, ["zoom"])
+            let goboChannel = named(channels, ["gobo"])
             let mover = panChannel != nil && tiltChannel != nil
             let pan = panChannel == nil ? 0.5 : value(levels, fixture, panChannel, fallback: 0.5)
             let tilt = tiltChannel == nil ? 0.5 : value(levels, fixture, tiltChannel, fallback: 0.5)
+            let zoom = zoomChannel == nil ? 0 : value(levels, fixture, zoomChannel)
+            let gobo = goboChannel == nil ? 0 : value(levels, fixture, goboChannel)
             let ownerAttribute = dimmerChannel?.attribute ?? channels.first?.attribute
             let owner = ownerAttribute.flatMap { owners[FixtureAttribute(fixture: fixture.id, attribute: $0)] }
             let spot = StagePlacement.point(of: fixture, index: index, count: count, room: room)
@@ -160,7 +214,9 @@ public struct RenderedFrame: Codable, Equatable {
                 tilt: tilt,
                 mover: mover,
                 owner: owner,
-                beam: BeamAim.aim(pan: pan, tilt: tilt, mover: mover)
+                beam: BeamAim.aim(pan: pan, tilt: tilt, mover: mover),
+                zoom: zoom,
+                gobo: gobo
             ))
         }
         return RenderedFrame(
