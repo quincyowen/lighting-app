@@ -377,10 +377,11 @@ final class ShowSession: ObservableObject {
     }
 
     /// Drag on the stage visualizer. The normalized point is stored on the fixture and saved with the show.
-    func dragFixtureOnStage(_ id: String, x: Double, y: Double) {
+    func dragFixtureOnStage(_ id: String, x: Double, y: Double, snap: Int = 0) {
         guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
         var fixture = show.fixtures[index]
-        StagePlacement.place(&fixture, x: x, y: y, room: PlotMath.room(show), index: index, count: show.fixtures.count)
+        let spot = StageGridSnap.snap(x: x, y: y, divisions: snap)
+        StagePlacement.place(&fixture, x: spot.x, y: spot.y, room: PlotMath.room(show), index: index, count: show.fixtures.count)
         show.fixtures[index] = fixture
         markDirty()
     }
