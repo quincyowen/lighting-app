@@ -19,11 +19,14 @@ public struct MCPToolSpec {
     public var name: String
     public var description: String
     public var fields: [ArgSchema.Field]
+    /// True when the tool only reads the show. The server publishes this as `readOnlyHint`.
+    public var readOnly: Bool
 
-    public init(name: String, description: String, fields: [ArgSchema.Field]) {
+    public init(name: String, description: String, fields: [ArgSchema.Field], readOnly: Bool = false) {
         self.name = name
         self.description = description
         self.fields = fields
+        self.readOnly = readOnly
     }
 
     /// JSON Schema for tools/list. Array fields are arrays of strings unless the field name is "energies" (numbers).

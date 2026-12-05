@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MCPSongLookTool {
-    public static let spec = MCPToolSpec(name: "build_song_look", description: "Build one cue per song section from a palette (hex colors from the slide) with no programmer look needed. Each section rotates the colors across the targets and scales dimmer and gobo spin by its energy (0...1). Returns the cues as JSON.", fields: [
+    public static let spec = MCPToolSpec(name: "build_song_look", description: "Build one cue per song section (intro, verse, chorus, bridge) from a palette (hex colors from the slide) with no programmer look needed. Each section rotates the colors across the targets and scales dimmer and gobo spin by its energy, a fraction 0...1 or a mark 2...10. Returns the cues as JSON.", fields: [
         ArgSchema.Field(name: "song", kind: .string, required: true),
         ArgSchema.Field(name: "sections", kind: .array, required: true),
         ArgSchema.Field(name: "palette", kind: .array, required: true),
@@ -17,7 +17,7 @@ public enum MCPSongLookTool {
         let palette = MCPArgs.strings(args, "palette")
         if PaletteLook.colors(palette).isEmpty { return .fail("No valid hex colors in palette") }
         let cues = engine.buildSongLook(song: MCPArgs.string(args, "song") ?? "", sections: sections, palette: palette,
-                                        energies: MCPArgs.numbers(args, "energies"), targets: MCPArgs.strings(args, "targets"),
+                                        energies: MCPArgs.numbers(args, "energies").map(EnergyScale.unit), targets: MCPArgs.strings(args, "targets"),
                                         fade: MCPArgs.number(args, "fade") ?? 2)
         if cues.isEmpty { return .fail("No fixtures matched the targets") }
         let encoder = JSONEncoder()

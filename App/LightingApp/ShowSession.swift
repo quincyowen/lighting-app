@@ -62,12 +62,15 @@ final class ShowSession: ObservableObject {
     private var settledProfileCopies: Set<String> = []
     @Published var midiSources = 0
     @Published var oscStatus = "OSC off"
+    @Published var mcpStatus = ""
 
     let persist: Bool
     let exportDirectory: URL?
     private let host: EngineHost
     private var lastGood: Show
-    private var fileURL: URL?
+    private var fileURL: URL? {
+        didSet { refreshMCPShowPath() }
+    }
     private var saveItem: DispatchWorkItem?
     private var rebuildItem: DispatchWorkItem?
     private let midi = MIDIInput()
@@ -216,6 +219,22 @@ final class ShowSession: ObservableObject {
             host.setHotkeys(globalHotkeyDefaults, locked: working.hotkeysLocked)
         }
         startHotkeyMonitor()
+        refreshMCPShowPath()
+        if let port = host.startLocalMCP() {
+            mcpStatus = "MCP http://127.0.0.1:\(port)/mcp"
+        } else {
+            mcpStatus = "MCP off"
+        }
+    }
+
+    private func refreshMCPShowPath() {
+        if let fileURL {
+            host.setShowFilePath(fileURL.path)
+        } else if persist {
+            host.setShowFilePath(ShowFile.autosaveURL.path)
+        } else {
+            host.setShowFilePath(nil)
+        }
     }
 
     deinit {

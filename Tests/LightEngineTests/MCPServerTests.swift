@@ -15,6 +15,8 @@ final class MCPServerTests: XCTestCase {
         let initReply = MCPRig.object(s.handle(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)!)
         let result = initReply["result"] as? [String: Any] ?? [:]
         XCTAssertEqual(result["protocolVersion"] as? String, "2025-03-26")
+        let current = MCPRig.object(s.handle(#"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#)!)
+        XCTAssertEqual((current["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-11-25")
         XCTAssertEqual((result["serverInfo"] as? [String: Any])?["name"] as? String, "lighting")
         XCTAssertNotNil((result["capabilities"] as? [String: Any])?["tools"])
         XCTAssertNil(s.handle(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
@@ -40,5 +42,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual((missing["error"] as? [String: Any])?["code"] as? Int, -32601)
         let garbage = MCPRig.object(s.handle("not json")!)
         XCTAssertEqual((garbage["error"] as? [String: Any])?["code"] as? Int, -32700)
+        let batch = MCPRig.object(s.handle(#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#)!)
+        XCTAssertEqual((batch["error"] as? [String: Any])?["code"] as? Int, -32600)
     }
 }

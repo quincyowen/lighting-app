@@ -8,6 +8,12 @@ public struct EnergyLevels: Equatable {
 }
 
 public enum EnergyScale {
+    /// A 0...1 fraction. 0 through 1 are already a fraction. A number above 1 is a song-energy mark from 2 to 10 (8 is a chorus) and is divided by 10. 1 and 10 are both full.
+    public static func unit(_ raw: Double) -> Double {
+        if raw > 1 { return min(raw, 10) / 10 }
+        return max(raw, 0)
+    }
+
     public static func levels(_ energy: Double) -> EnergyLevels {
         let e = min(max(energy, 0), 1)
         let intensity = 0.35 + 0.65 * e

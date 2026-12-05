@@ -40,7 +40,42 @@ final class EngineHost {
 
     deinit {
         timer?.cancel()
+        mcpHTTP?.stop()
         output.close()
+    }
+
+    private var mcpHTTP: MCPHTTPServer?
+    private var showFilePath: String?
+
+    /// Path import_cues writes. Called when the operator saves or opens a show.
+    func setShowFilePath(_ path: String?) {
+        queue.sync { showFilePath = path }
+    }
+
+    /// Streamable HTTP on localhost so a client can drive this running show. Returns the bound port.
+    func startLocalMCP(port: Int = MCPHTTPServer.defaultPort) -> Int? {
+        if let mcpHTTP { return mcpHTTP.port }
+        let mcp = MCPServer(
+            name: "lighting",
+            version: "0.1",
+            tools: MCPToolRegistry.listedTools(readOnly: false),
+            instructions: MCPToolRegistry.instructions
+        ) { [weak self] name, args in
+            guard let self else { return .fail("Show closed") }
+            return self.queue.sync {
+                MCPToolRegistry.showPath = self.showFilePath
+                return MCPToolRegistry.call(self.engine, name: name, args: args)
+            }
+        }
+        if let http = try? MCPHTTPServer.start(server: mcp, port: port) {
+            mcpHTTP = http
+            return http.port
+        }
+        if port != 0, let http = try? MCPHTTPServer.start(server: mcp, port: 0) {
+            mcpHTTP = http
+            return http.port
+        }
+        return nil
     }
 
     func currentFrame() -> Frame {
