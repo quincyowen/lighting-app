@@ -16,18 +16,15 @@ struct ConsoleShell: View {
     @State private var showingFixtureManager = false
     @State private var showingEffectPad = false
     @State private var commandLine = ""
-<<<<<<< HEAD
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
     @State private var plotFixtureDrag: String?
     @State private var plotFixtureDelta: CGSize = .zero
     @State private var plotSize = CGSize(width: 400, height: 240)
     private let storageStripHeight: CGFloat = 78
-=======
     @State private var dragPreview: LiveFrame?
     @State private var dragOrigin: LiveFrame?
     @State private var dragResizing = false
->>>>>>> origin/cloud/live-board
     @State private var presetQuery = ""
     @State private var presetSelectionOnly = false
     @State private var designProperty = "dimmer"
