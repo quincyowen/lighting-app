@@ -28,6 +28,9 @@ final class MCPCueFromSlideTests: XCTestCase {
         let q = try XCTUnwrap(quiet.fixtureValues["w1"]?["dimmer"]?.value)
         XCTAssertGreaterThan(c, v)
         XCTAssertLessThan(q, c)
+        let mark = try cue(MCPCueFromSlideTool.call(e, ["label": "Chorus", "targets": ["w1"], "energy": 8]))
+        let fraction = try cue(MCPCueFromSlideTool.call(e, ["label": "Chorus", "targets": ["w1"], "energy": 0.8]))
+        XCTAssertEqual(mark.fixtureValues["w1"]?["dimmer"]?.value, fraction.fixtureValues["w1"]?["dimmer"]?.value)
     }
 
     func testDefaultPaletteIsWarmWhite() throws {
@@ -44,6 +47,6 @@ final class MCPCueFromSlideTests: XCTestCase {
         XCTAssertEqual(MCPCueFromSlideTool.call(e, ["label": "Verse", "targets": ["w1"], "palette": ["blue-ish"]]), .fail("No valid hex colors in palette"))
         XCTAssertEqual(MCPCueFromSlideTool.call(e, ["label": "Verse", "targets": ["nobody"]]), .fail("No fixtures matched the targets"))
         XCTAssertTrue(MCPCueFromSlideTool.call(e, ["targets": ["w1"]]).isError)
-        XCTAssertTrue(MCPCueFromSlideTool.call(e, ["label": "Verse", "targets": ["w1"], "energy": 2]).isError)
+        XCTAssertTrue(MCPCueFromSlideTool.call(e, ["label": "Verse", "targets": ["w1"], "energy": 11]).isError)
     }
 }

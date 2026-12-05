@@ -28,5 +28,8 @@ final class MCPSongCuesTests: XCTestCase {
         XCTAssertEqual(cues[1].fixtureValues["m1"]?["dimmer"]?.value ?? -1, 0.8, accuracy: 1e-9)
         XCTAssertEqual(cues[0].fadeOut, 4)
         XCTAssertEqual(MCPSongCuesTool.call(e, ["sections": ["Verse"]]), .fail("missing song"))
+        let eight = MCPSongCuesTool.call(e, ["song": "Gratitude", "sections": ["Chorus"], "energies": [8]])
+        let fraction = MCPSongCuesTool.call(e, ["song": "Gratitude", "sections": ["Chorus"], "energies": [0.8]])
+        XCTAssertEqual(eight.text, fraction.text)
     }
 }

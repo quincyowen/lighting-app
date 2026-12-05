@@ -3,6 +3,12 @@ import XCTest
 
 final class MCPEnergyTests: XCTestCase {
     func testLevelsAndScale() {
+        XCTAssertEqual(EnergyScale.unit(0), 0, accuracy: 1e-12)
+        XCTAssertEqual(EnergyScale.unit(0.8), 0.8, accuracy: 1e-12)
+        XCTAssertEqual(EnergyScale.unit(1), 1, accuracy: 1e-12)
+        XCTAssertEqual(EnergyScale.unit(8), 0.8, accuracy: 1e-12)
+        XCTAssertEqual(EnergyScale.unit(10), 1, accuracy: 1e-12)
+        XCTAssertEqual(EnergyScale.unit(-2), 0, accuracy: 1e-12)
         XCTAssertEqual(EnergyScale.levels(0), EnergyLevels(intensity: 0.35, effectSpeedHz: 0.05, movementSize: 0.1, goboSpin: 0.05))
         let top = EnergyScale.levels(2)
         XCTAssertEqual(top.intensity, 1, accuracy: 1e-9)
@@ -28,5 +34,13 @@ final class MCPEnergyTests: XCTestCase {
         XCTAssertNil(MCPRig.level(e, "w1", "gobo_rotation"))
         XCTAssertEqual(MCPEnergyTool.call(e, ["energy": 0.5, "targets": ["x"]]), .fail("No dimmer or gobo spin on: x"))
         XCTAssertEqual(MCPEnergyTool.call(e, ["targets": ["x"]]), .fail("missing energy"))
+    }
+
+    func testSongEnergyMarkMatchesTheFraction() throws {
+        let e = try MCPRig.engine()
+        XCTAssertEqual(MCPEnergyTool.call(e, ["energy": 8, "targets": ["movers"]]),
+                       .ok("Energy 8/10: intensity 87%, speed 0.41 Hz, movement 0.50, gobo spin 0.25 on m1, m2"))
+        XCTAssertEqual(MCPRig.level(e, "m1", "dimmer")!, 0.87, accuracy: 1e-9)
+        XCTAssertTrue(MCPEnergyTool.call(e, ["energy": 11, "targets": ["w1"]]).isError)
     }
 }

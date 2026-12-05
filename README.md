@@ -194,9 +194,43 @@ lightctl run <show.json> --protocol loopback --seconds 2 --commands "go overlay;
 lightctl discover --seconds 3
 lightctl import-ofl fixture.json
 lightctl import-lightkey fixture.tsv
+lightctl mcp <show.json>
+lightctl mcp <show.json> --read-only
+lightctl mcp <show.json> --http 53721
 ```
 
 While `run` is going, type `go`, `back`, `goto`, `release`, `fader`, `flash`, `temp`, `toggle`, `blackout`, `master`, `cue`, `programmer`, `park`, `show`, or `quit`.
+
+## MCP server
+
+`lightctl mcp` speaks [Model Context Protocol](https://modelcontextprotocol.io) on stdio, one JSON-RPC message per line, so Claude Desktop or Cursor can drive the show. The macOS app serves the same tools over Streamable HTTP at `http://127.0.0.1:53721/mcp` while it is open. The status bar shows that address, or another port if 53721 is taken. Tools are marked read-only or mutating. Song energy is a fraction `0...1` or a mark `2...10` (8 is a chorus). `set_color`, `set_gobo`, and `set_position` take fixture or group ids. `build_song_cues` names one cue per section (intro, verse, chorus, bridge).
+
+Stdio, for Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "lighting": {
+      "command": "/path/to/lightctl",
+      "args": ["mcp", "/path/to/show.json", "--protocol", "loopback"]
+    }
+  }
+}
+```
+
+Add `"--read-only"` to refuse tools that change the show. For the running app, point the client at HTTP instead:
+
+```json
+{
+  "mcpServers": {
+    "lighting": {
+      "url": "http://127.0.0.1:53721/mcp"
+    }
+  }
+}
+```
+
+`lightctl mcp show.json --http 53721` serves that same HTTP endpoint from the command line. Stdio stays open either way.
 
 `Samples/sample-show.json` is a generic room: three front-wash pars, two house dimmers, two moving heads.
 
@@ -255,5 +289,4 @@ Start BlenderDMX first and enable Art-Net or sACN input before this app starts s
 
 ## What's next
 
-- An MCP server that exposes GO, fader, and the state snapshot as tools.
 - A Bitfocus Companion module and a Stream Deck plugin, both TypeScript, talking to the OSC surface above.

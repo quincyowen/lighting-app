@@ -37,6 +37,8 @@ final class MCPSongLookTests: XCTestCase {
         XCTAssertFalse(r.isError)
         let decoded = ShowCueImport.decode(r.text)
         XCTAssertEqual(decoded.map { $0.name }, ["Grace - Verse", "Grace - Chorus"])
+        let mark = MCPSongLookTool.call(e, ["song": "Grace", "sections": ["Verse", "Chorus"], "palette": ["#ff8800", "#0088ff"], "targets": ["washes"], "energies": [5, 10]])
+        XCTAssertEqual(mark.text, r.text)
         XCTAssertEqual(MCPSongLookTool.call(e, ["song": "G", "sections": ["A"], "palette": ["zzz"], "targets": ["washes"]]), .fail("No valid hex colors in palette"))
         XCTAssertEqual(MCPSongLookTool.call(e, ["song": "G", "sections": [String](), "palette": ["#fff"], "targets": ["washes"]]), .fail("No sections"))
         XCTAssertEqual(MCPSongLookTool.call(e, ["song": "G", "sections": ["A"], "palette": ["#fff"], "targets": ["nobody"]]), .fail("No fixtures matched the targets"))

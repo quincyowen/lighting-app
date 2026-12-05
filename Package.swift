@@ -13,6 +13,6 @@ let package = Package(
     targets: [
         .target(name: "LightEngine"),
         .executableTarget(name: "lightctl", dependencies: ["LightEngine"]),
-        .testTarget(name: "LightEngineTests", dependencies: ["LightEngine"]),
+        .testTarget(name: "LightEngineTests", dependencies: ["LightEngine", "lightctl"]),
     ]
 )

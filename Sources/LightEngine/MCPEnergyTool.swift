@@ -3,9 +3,9 @@ import Foundation
 public enum MCPEnergyTool {
     public static let spec: MCPToolSpec = MCPToolSpec(
         name: "set_energy",
-        description: "Scale the look on fixtures or groups by song energy 0...1: brighter, faster effects, bigger movement and faster gobo spin as energy rises.",
+        description: "Scale the look on fixtures or groups by song energy: brighter, faster effects, bigger movement and faster gobo spin as energy rises. Pass a fraction 0...1, or a mark 2...10 (divided by 10, so 8 is a chorus). 0 is the quiet floor. 1 and 10 are both full.",
         fields: [
-            ArgSchema.Field(name: "energy", kind: .number, required: true, minimum: 0, maximum: 1),
+            ArgSchema.Field(name: "energy", kind: .number, required: true, minimum: 0, maximum: 10),
             ArgSchema.Field(name: "targets", kind: .array, required: true)
         ]
     )
@@ -23,7 +23,8 @@ public enum MCPEnergyTool {
         }
         
         // Extract targets
-        let ids = engine.applyEnergy(energy, targets: MCPArgs.strings(args, "targets"))
+        let unit = EnergyScale.unit(energy)
+        let ids = engine.applyEnergy(unit, targets: MCPArgs.strings(args, "targets"))
         
         // Check if any fixtures were touched
         if ids.isEmpty {
@@ -31,10 +32,11 @@ public enum MCPEnergyTool {
             return .fail("No dimmer or gobo spin on: " + targets.joined(separator: ", "))
         }
         
-        // Create result string
-        let l = EnergyScale.levels(energy)
-        let result = String(format: "Energy %.2f: intensity %d%%, speed %.2f Hz, movement %.2f, gobo spin %.2f on ",
-                            energy,
+        // Create result string. Fractions stay "Energy 0.80" so a 0...1 caller sees the value it sent.
+        let l = EnergyScale.levels(unit)
+        let head = energy > 1 ? String(format: "Energy %.0f/10", energy) : String(format: "Energy %.2f", unit)
+        let result = String(format: "%@: intensity %d%%, speed %.2f Hz, movement %.2f, gobo spin %.2f on ",
+                            head,
                             Int((l.intensity * 100).rounded()),
                             l.effectSpeedHz,
                             l.movementSize,

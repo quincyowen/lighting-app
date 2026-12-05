@@ -97,6 +97,7 @@ private func importFixture(_ invocation: Invocation, kind: ImportKind) throws {
 }
 
 private func mcp(_ invocation: Invocation) throws {
+    setvbuf(stdout, nil, _IONBF, 0)
     let show = try loadShow(invocation)
     let protocolName = (invocation.options["protocol"] ?? "loopback").lowercased()
     let output = try makeOutput(protocolName, invocation, show)
@@ -104,21 +105,52 @@ private func mcp(_ invocation: Invocation) throws {
     engine.time = 0
     try engine.start()
     let readOnly = invocation.flags.contains("read-only")
+    let lock = NSLock()
     MCPToolRegistry.showPath = invocation.positionals.first
-    let server = MCPToolRegistry.server(engine: engine, readOnly: readOnly)
+    let server = MCPToolRegistry.server(engine: engine, readOnly: readOnly, lock: lock)
+    let http = try startHTTP(invocation, server: server)
+    defer {
+        http?.stop()
+        output.close()
+    }
+    if let http {
+        fputs("MCP Streamable HTTP at \(http.url)\(readOnly ? " (read-only)" : "").\n", stderr)
+    }
     fputs("MCP server for \(show.name) on stdio (\(protocolName)\(readOnly ? ", read-only" : "")). One JSON-RPC message per line.\n", stderr)
     var buffer = Data()
     var open = true
     let started = Date()
     let frame = show.settings.refreshHz > 0 ? 1.0 / show.settings.refreshHz : 1.0 / 44.0
-    while keepRunning && open {
+    while keepRunning && (open || http != nil) {
+        lock.lock()
         engine.time = Date().timeIntervalSince(started)
         engine.tick()
-        if let line = readLine(timeout: frame, buffer: &buffer, open: &open), let reply = server.handle(line) {
-            print(reply)
-            fflush(stdout)
+        lock.unlock()
+        if open {
+            if let line = readLine(timeout: frame, buffer: &buffer, open: &open), let reply = server.handle(line) {
+                print(reply)
+                fflush(stdout)
+            }
+        } else {
+            var pollItem = pollfd(fd: -1, events: 0, revents: 0)
+            _ = poll(&pollItem, 0, Int32(max(1, frame * 1000)))
         }
     }
+}
+
+private func startHTTP(_ invocation: Invocation, server: MCPServer) throws -> MCPHTTPServer? {
+    let port: Int
+    if let text = invocation.options["http"] {
+        guard let parsed = Int(text), (0...65535).contains(parsed) else {
+            throw LightError("--http needs a port from 0 to 65535")
+        }
+        port = parsed
+    } else if invocation.flags.contains("http") {
+        port = MCPHTTPServer.defaultPort
+    } else {
+        return nil
+    }
+    return try MCPHTTPServer.start(server: server, port: port)
 }
 
 private func run(_ invocation: Invocation) throws {
@@ -400,6 +432,13 @@ lightctl — drive a LightEngine show
   lightctl discover --seconds 3
   lightctl import-ofl fixture.json
   lightctl import-lightkey fixture.tsv
+  lightctl mcp <show.json>
+  lightctl mcp <show.json> --read-only
+  lightctl mcp <show.json> --http 53721
+
+mcp speaks Model Context Protocol on stdio (one JSON-RPC message per line).
+--http also serves Streamable HTTP at http://127.0.0.1:<port>/mcp.
+--read-only refuses tools that change the show.
 
 run options:
   --fps <hz>            default 44

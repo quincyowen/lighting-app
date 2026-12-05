@@ -4,13 +4,13 @@ public enum MCPCueFromSlideTool {
     public static let defaultPalette = ["#FFD8A8"]   // warm white, used when the slide gives no colors
     public static let spec: MCPToolSpec = MCPToolSpec(
         name: "cue_from_slide",
-        description: "Build one cue for a presentation slide: the slide's group label (Verse 1, Chorus, Bridge) sets the energy unless energy is given, and hex colors from the slide set the palette (warm white when none). Returns a JSON array with the cue, ready for import_cues.",
+        description: "Build one cue for a presentation slide: the slide's group label (Intro, Verse 1, Chorus, Bridge) sets the energy unless energy is given (a fraction 0...1 or a mark 2...10), and hex colors from the slide set the palette (warm white when none). Returns a JSON array with the cue, ready for import_cues.",
         fields: [
             ArgSchema.Field(name: "label", kind: .string, required: true),
             ArgSchema.Field(name: "targets", kind: .array, required: true),
             ArgSchema.Field(name: "palette", kind: .array, required: false),
             ArgSchema.Field(name: "song", kind: .string, required: false),
-            ArgSchema.Field(name: "energy", kind: .number, required: false, minimum: 0, maximum: 1),
+            ArgSchema.Field(name: "energy", kind: .number, required: false, minimum: 0, maximum: 10),
             ArgSchema.Field(name: "fade", kind: .number, required: false, minimum: 0, maximum: 30)
         ]
     )
@@ -37,7 +37,7 @@ public enum MCPCueFromSlideTool {
         }
         
         // 4. Get energy
-        let energy = MCPArgs.number(args, "energy") ?? SectionEnergy.guess(label)
+        let energy = EnergyScale.unit(MCPArgs.number(args, "energy") ?? SectionEnergy.guess(label))
         
         // 5. Build cues
         let song = MCPArgs.string(args, "song") ?? ""
