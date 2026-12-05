@@ -1089,7 +1089,7 @@ struct ConsoleShell: View {
         }
         .onDrop(of: [.plainText], isTargeted: nil) { providers, location in
             let point = boardPoint(location, originX: originX, originY: originY)
-            dropLibrary(providers, at: point, onto: nil)
+            return dropLibrary(providers, at: point, onto: nil)
         }
     }
 

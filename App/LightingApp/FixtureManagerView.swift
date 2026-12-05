@@ -132,7 +132,7 @@ struct FixtureManagerView: View {
             .modifier(PatchDrag(enabled: !cell.fixtureIDs.isEmpty, gesture: drag(cell)))
     }
 
-    private func drag(_ cell: FixtureManager.Cell) -> some Gesture {
+    private func drag(_ cell: FixtureManager.Cell) -> some Gesture<DragGesture.Value> {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("patchGrid"))
             .onEnded { value in
                 guard let id = cell.starts.first ?? cell.fixtureIDs.first else { return }
