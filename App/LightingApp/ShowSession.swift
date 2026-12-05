@@ -376,6 +376,35 @@ final class ShowSession: ObservableObject {
         markDirty()
     }
 
+    /// Park fixtures in the storage strip. They stay patched and disappear from the plot.
+    func parkFixtures(_ ids: Set<String>) {
+        guard !locked, !ids.isEmpty else { return }
+        edit { show in
+            show = PlotStorage.park(ids, in: show)
+        }
+    }
+
+    /// Drop a stored or plotted fixture at a plot-space point. Clears storage.
+    func dropFixture(_ id: String, x: Double, y: Double) {
+        guard !locked else { return }
+        edit { show in
+            if let next = try? PlotStorage.drop(id, x: x, y: y, in: show) {
+                show = next
+            }
+        }
+    }
+
+    /// Apply a fixture-manager edit. A thrown error is shown and the show stays as it was.
+    func replaceShow(_ body: (Show) throws -> Show) {
+        guard !locked else { return }
+        do {
+            let next = try body(show)
+            edit { $0 = next }
+        } catch {
+            alertText = "\(error)"
+        }
+    }
+
     /// Drag on the stage visualizer. The normalized point is stored on the fixture and saved with the show.
     func dragFixtureOnStage(_ id: String, x: Double, y: Double, snap: Int = 0) {
         guard !locked, let index = show.fixtures.firstIndex(where: { $0.id == id }) else { return }
@@ -413,7 +442,7 @@ final class ShowSession: ObservableObject {
             let room = PlotMath.room(show)
             let columns = max(1, Int(room.widthMM / 1_000))
             var slot = 0
-            for index in show.fixtures.indices where show.fixtures[index].xMM == nil && show.fixtures[index].stageX == nil {
+            for index in show.fixtures.indices where show.fixtures[index].xMM == nil && show.fixtures[index].stageX == nil && !show.fixtures[index].isParked {
                 var fixture = show.fixtures[index]
                 let column = slot % columns
                 let row = slot / columns
@@ -505,7 +534,7 @@ final class ShowSession: ObservableObject {
     @discardableResult
     func runCommandLine(_ text: String) -> Bool {
         guard !locked, let selection = ConsoleCommand.parse(text) else { return false }
-        let ids = ConsoleCommand.fixtureIDs(selection, fixtures: show.fixtures.map(\.id))
+        let ids = ConsoleCommand.fixtureIDs(selection, fixtures: show.fixtures)
         selectedFixtureIDs = Set(ids)
         if let level = selection.level {
             host.setProgrammer(fixtures: Set(ids), attribute: "dimmer", value: level)

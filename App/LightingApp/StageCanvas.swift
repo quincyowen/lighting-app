@@ -27,7 +27,7 @@ struct StageCanvas: View {
                 ForEach(session.show.scene?.references ?? []) { reference in
                     referenceMark(reference, in: geo.size)
                 }
-                ForEach(Array(session.show.fixtures.enumerated()), id: \.element.id) { index, fixture in
+                ForEach(Array(session.show.fixtures.enumerated()).filter { !$0.element.isParked }, id: \.element.id) { index, fixture in
                     fixtureGlyph(fixture, index: index, in: geo.size)
                 }
             }

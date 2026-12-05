@@ -349,7 +349,8 @@ enum LightkeyProjectImport {
                 layerID: stored.contains(uuid) ? "storage" : (house ? "house" : "stage"),
                 xMM: point?.0,
                 yMM: point?.1,
-                ignoreGrandMaster: graph.bool(raw["ignoresMasterIntensity"]) ?? false
+                ignoreGrandMaster: graph.bool(raw["ignoresMasterIntensity"]) ?? false,
+                inStorage: stored.contains(uuid)
             ))
             fixtureUUID[uuid] = unique
         }

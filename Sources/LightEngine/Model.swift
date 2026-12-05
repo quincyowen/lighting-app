@@ -546,6 +546,13 @@ public struct Fixture: Codable, Equatable {
     /// Pixel grid recorded at patch time.
     public var pixelsWide: Int?
     public var pixelsHigh: Int?
+    /// Parked in the storage strip. Hidden on the plot, still patched. A missing key on an old show stays false, except a fixture whose layer is "storage", which was the previous way to park one.
+    public var inStorage: Bool
+    /// Operator fixture number. Zero means "use patch order" so older shows keep their command-line numbers.
+    public var number: Int
+
+    /// True when this fixture is parked off the plot. Old shows used layer id "storage" before `inStorage` existed.
+    public var isParked: Bool { inStorage || layerID == "storage" }
 
     public init(
         id: String,
@@ -573,7 +580,9 @@ public struct Fixture: Codable, Equatable {
         sharedAddress: Bool = false,
         ignoreGrandMaster: Bool = false,
         pixelsWide: Int? = nil,
-        pixelsHigh: Int? = nil
+        pixelsHigh: Int? = nil,
+        inStorage: Bool = false,
+        number: Int = 0
     ) {
         self.id = id
         self.name = name ?? id
@@ -601,6 +610,8 @@ public struct Fixture: Codable, Equatable {
         self.ignoreGrandMaster = ignoreGrandMaster
         self.pixelsWide = pixelsWide
         self.pixelsHigh = pixelsHigh
+        self.inStorage = inStorage
+        self.number = number
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -608,6 +619,7 @@ public struct Fixture: Codable, Equatable {
         case rotation, heightMM, mvrUUID, layerID, mvrAddress, purpose
         case xMM, yMM, zMM, pitch, roll, beams
         case disabled, sharedAddress, ignoreGrandMaster, pixelsWide, pixelsHigh
+        case inStorage, number
         case typeID = "type"
         case modeID = "mode"
     }
@@ -640,6 +652,12 @@ public struct Fixture: Codable, Equatable {
         ignoreGrandMaster = try c.decodeIfPresent(Bool.self, forKey: .ignoreGrandMaster) ?? false
         pixelsWide = try c.decodeIfPresent(Int.self, forKey: .pixelsWide)
         pixelsHigh = try c.decodeIfPresent(Int.self, forKey: .pixelsHigh)
+        if c.contains(.inStorage) {
+            inStorage = try c.decode(Bool.self, forKey: .inStorage)
+        } else {
+            inStorage = layerID == "storage"
+        }
+        number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -670,6 +688,8 @@ public struct Fixture: Codable, Equatable {
         if ignoreGrandMaster { try c.encode(ignoreGrandMaster, forKey: .ignoreGrandMaster) }
         try c.encodeIfPresent(pixelsWide, forKey: .pixelsWide)
         try c.encodeIfPresent(pixelsHigh, forKey: .pixelsHigh)
+        if inStorage { try c.encode(true, forKey: .inStorage) }
+        if number != 0 { try c.encode(number, forKey: .number) }
     }
 }
 

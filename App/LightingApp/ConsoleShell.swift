@@ -18,6 +18,10 @@ struct ConsoleShell: View {
     @State private var commandLine = ""
     @State private var draggingID: String?
     @State private var dragDelta: CGSize = .zero
+    @State private var plotFixtureDrag: String?
+    @State private var plotFixtureDelta: CGSize = .zero
+    @State private var plotSize = CGSize(width: 400, height: 240)
+    private let storageStripHeight: CGFloat = 78
     @State private var presetQuery = ""
     @State private var presetSelectionOnly = false
     @State private var designProperty = "dimmer"
@@ -113,30 +117,39 @@ struct ConsoleShell: View {
             }
             .padding(10)
             GeometryReader { geo in
-                ZStack(alignment: .topLeading) {
-                    plotBackground(in: geo.size)
-                    ForEach(session.show.scene?.artwork ?? []) { mark in
-                        plotMark(mark, in: geo.size)
+                let stripHeight = storageStripHeight
+                let plotArea = CGSize(width: geo.size.width, height: max(1, geo.size.height - stripHeight))
+                VStack(spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        plotBackground(in: plotArea)
+                        ForEach(session.show.scene?.artwork ?? []) { mark in
+                            plotMark(mark, in: plotArea)
+                        }
+                        ForEach(visibleFixtures, id: \.id) { fixture in
+                            plotBeam(fixture, in: plotArea)
+                        }
+                        ForEach(visibleFixtures, id: \.id) { fixture in
+                            fixtureIcon(fixture, in: plotArea)
+                        }
+                        ForEach(visibleFixtures, id: \.id) { fixture in
+                            plotLabel(fixture, in: plotArea)
+                        }
+                        if let lasso {
+                            Rectangle()
+                                .stroke(ConsoleTheme.back, lineWidth: 1)
+                                .background(ConsoleTheme.back.opacity(0.12))
+                                .frame(width: lasso.width, height: lasso.height)
+                                .position(x: lasso.midX, y: lasso.midY)
+                        }
                     }
-                    ForEach(visibleFixtures, id: \.id) { fixture in
-                        plotBeam(fixture, in: geo.size)
-                    }
-                    ForEach(visibleFixtures, id: \.id) { fixture in
-                        fixtureIcon(fixture, in: geo.size)
-                    }
-                    ForEach(visibleFixtures, id: \.id) { fixture in
-                        plotLabel(fixture, in: geo.size)
-                    }
-                    if let lasso {
-                        Rectangle()
-                            .stroke(ConsoleTheme.back, lineWidth: 1)
-                            .background(ConsoleTheme.back.opacity(0.12))
-                            .frame(width: lasso.width, height: lasso.height)
-                            .position(x: lasso.midX, y: lasso.midY)
-                    }
+                    .frame(width: plotArea.width, height: plotArea.height)
+                    .contentShape(Rectangle())
+                    .gesture(plotDrag(in: plotArea))
+                    storageStrip(stripHeight: stripHeight)
                 }
-                .contentShape(Rectangle())
-                .gesture(plotDrag(in: geo.size))
+                .coordinateSpace(name: "stagePlot")
+                .onAppear { plotSize = plotArea }
+                .onChange(of: plotArea) { _, size in plotSize = size }
             }
         }
         .background(Color(red: 0.10, green: 0.14, blue: 0.22))
@@ -147,14 +160,19 @@ struct ConsoleShell: View {
 
     private var visibleFixtures: [Fixture] {
         session.show.fixtures.filter { fixture in
-            guard fixture.layerID != "storage" else { return false }
+            guard !fixture.isParked else { return false }
             if plotView == "house" { return fixture.layerID == "house" }
             return true
         }
     }
 
     private var storedFixtures: [Fixture] {
-        session.show.fixtures.filter { $0.layerID == "storage" }
+        let items = session.show.fixtures.enumerated().filter { $0.element.isParked }.map { pair in
+            StorageStrip.Item(id: pair.element.id, number: FixtureManager.shownNumber(pair.element, index: pair.offset))
+        }
+        let order = StorageStrip.unplaced(items, placed: [])
+        let byID = Dictionary(uniqueKeysWithValues: session.show.fixtures.map { ($0.id, $0) })
+        return order.compactMap { byID[$0.id] }
     }
 
     private var plotCaption: String {
@@ -190,7 +208,9 @@ struct ConsoleShell: View {
             fixtureGlyph(kind, glow: glow, selected: selected)
         }
         .position(point)
+        .offset(plotFixtureDrag == fixture.id ? plotFixtureDelta : .zero)
         .onTapGesture { session.toggleFixture(fixture.id, exclusive: false) }
+        .highPriorityGesture(plotFixtureDragGesture(fixture, in: size))
     }
 
     /// A beam only when the fixture is actually up. Dark fixtures draw nothing. The cone is the lamp color, fading out.
@@ -338,6 +358,101 @@ struct ConsoleShell: View {
         let minY = points.map(\.1).min() ?? 0
         let maxY = points.map(\.1).max() ?? 1
         return (minX, minY, max(1, maxX - minX), max(1, maxY - minY))
+    }
+
+    private func storageStrip(stripHeight: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Text("Storage")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.white.opacity(0.7))
+                .frame(width: 56, alignment: .leading)
+            if storedFixtures.isEmpty {
+                Text("Drag a fixture here. It stays patched and leaves the plot.")
+                    .font(.caption)
+                    .foregroundStyle(Color.white.opacity(0.45))
+                Spacer()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(storedFixtures, id: \.id) { fixture in
+                            storageChip(fixture)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: stripHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.35))
+        .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+    }
+
+    private func storageChip(_ fixture: Fixture) -> some View {
+        let number = fixtureNumber(fixture)
+        let selected = session.selectedFixtureIDs.contains(fixture.id)
+        return VStack(spacing: 2) {
+            Text("\(number)")
+                .font(.caption2.weight(.bold))
+            Text(fixture.name)
+                .font(.system(size: 9, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(width: 64, height: 52)
+        .background(selected ? ConsoleTheme.back.opacity(0.85) : Color.white.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(selected ? 0.9 : 0.25), lineWidth: 1))
+        .offset(plotFixtureDrag == fixture.id ? plotFixtureDelta : .zero)
+        .onTapGesture { session.toggleFixture(fixture.id, exclusive: true) }
+        .highPriorityGesture(plotFixtureDragGesture(fixture, in: .zero))
+        .help("\(fixture.name)  \(fixture.universe).\(fixture.address)")
+    }
+
+    private func fixtureNumber(_ fixture: Fixture) -> Int {
+        let index = session.show.fixtures.firstIndex(where: { $0.id == fixture.id }) ?? 0
+        return FixtureManager.shownNumber(fixture, index: index)
+    }
+
+    private func plotFixtureDragGesture(_ fixture: Fixture, in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("stagePlot"))
+            .onChanged { value in
+                plotFixtureDrag = fixture.id
+                plotFixtureDelta = value.translation
+            }
+            .onEnded { value in
+                let area = size.width > 1 ? size : plotSize
+                let point: CGPoint
+                if size.width > 1 {
+                    let origin = plotPoint(fixture.xMM, fixture.yMM, fixture.stageX, fixture.stageY, in: area)
+                    point = CGPoint(x: origin.x + value.translation.width, y: origin.y + value.translation.height)
+                } else {
+                    point = value.location
+                }
+                commitPlotDrop(fixture.id, at: point, plotSize: area)
+                plotFixtureDrag = nil
+                plotFixtureDelta = .zero
+            }
+    }
+
+    private func commitPlotDrop(_ id: String, at point: CGPoint, plotSize: CGSize) {
+        let columnHeight = Double(plotSize.height + storageStripHeight)
+        if StorageStrip.inStrip(y: Double(point.y), columnHeight: columnHeight, stripHeight: Double(storageStripHeight)) {
+            session.parkFixtures([id])
+            return
+        }
+        guard let fraction = StorageStrip.plotFraction(
+            x: Double(point.x), y: Double(point.y),
+            plotWidth: Double(plotSize.width), plotHeight: Double(plotSize.height)
+        ) else { return }
+        let bounds = plotBounds()
+        let data = StorageStrip.dataPoint(
+            fractionX: fraction.x, fractionY: fraction.y,
+            minX: bounds.minX, minY: bounds.minY, spanX: bounds.spanX, spanY: bounds.spanY
+        )
+        session.dropFixture(id, x: data.x, y: data.y)
     }
 
     private func plotDrag(in size: CGSize) -> some Gesture {
