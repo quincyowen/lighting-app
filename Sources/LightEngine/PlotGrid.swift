@@ -10,7 +10,7 @@ public enum PlotGrid {
     
     /// Grid line coordinates between from and to (either order), ascending.
     public static func lines(from: Double, to: Double, spacing: Double) -> [Double] {
-        if spacing <= 0 {
+        if !(spacing > 0) || !spacing.isFinite || !from.isFinite || !to.isFinite {
             return []
         }
         

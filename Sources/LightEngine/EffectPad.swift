@@ -85,8 +85,10 @@ public struct EffectPad: Equatable {
         case burst
     }
 
-    public var width: Int
-    public var height: Int
+    /// Grid size. Changing either one re-clamps it to 1...512 and resets the canvas so
+    /// `pixels` always holds exactly `width * height` cells.
+    public var width: Int { didSet { syncGrid() } }
+    public var height: Int { didSet { syncGrid() } }
     public var brush: Brush
     public var radius: Double
     /// Half-life of paint left on the canvas, in seconds. Zero clears on the next tick.
@@ -142,6 +144,14 @@ public struct EffectPad: Equatable {
         let index = colorIndex % colors.count
         let wrapped = index < 0 ? index + colors.count : index
         return colors[wrapped]
+    }
+
+    private mutating func syncGrid() {
+        let w = min(512, max(1, width))
+        let h = min(512, max(1, height))
+        if w != width { width = w }
+        if h != height { height = h }
+        if pixels.count != w * h { pixels = Array(repeating: .clear, count: w * h) }
     }
 
     public mutating func adoptPalette(_ colors: [PadRGB]) {
@@ -202,7 +212,8 @@ public struct EffectPad: Equatable {
 
     /// Decay the trail, then move particles and swipe waves and let them paint.
     public mutating func tick(dt: Double) {
-        let step = max(0, dt)
+        // dt comes from wall-clock frame times; NaN, negative or huge values must not leak into positions.
+        let step = dt.isFinite ? min(max(0, dt), 1) : 0
         let factor = TrailDecay.factor(dt: step, halfLife: trailSeconds)
         for index in pixels.indices {
             var level = pixels[index].level * factor
@@ -215,7 +226,8 @@ public struct EffectPad: Equatable {
             particles[index].y += particles[index].vy * step
         }
         particles.removeAll { particle in
-            particle.life <= 0 || particle.x < -0.25 || particle.x > 1.25 || particle.y < -0.25 || particle.y > 1.25
+            !particle.x.isFinite || !particle.y.isFinite || !particle.life.isFinite
+                || particle.life <= 0 || particle.x < -0.25 || particle.x > 1.25 || particle.y < -0.25 || particle.y > 1.25
         }
         for particle in particles {
             let life = particle.maxLife <= 0 ? 0 : particle.life / particle.maxLife
@@ -284,8 +296,9 @@ public struct EffectPad: Equatable {
         let dx = end.x - start.x
         let dy = end.y - start.y
         let distance = sqrt(dx * dx + dy * dy)
-        let step = max(radius * 0.35, 0.01)
-        let count = max(1, Int((distance / step).rounded(.up)))
+        let step = radius.isFinite ? max(radius * 0.35, 0.01) : 0.01
+        guard distance.isFinite else { return }
+        let count = min(512, max(1, Int((distance / step).rounded(.up))))
         let color = activeColor
         let brushRadius = stampRadius
         for index in 0...count {
@@ -295,23 +308,38 @@ public struct EffectPad: Equatable {
     }
 
     private mutating func stamp(x: Double, y: Double, amount: Double, color: PadRGB, radius: Double) {
-        guard amount > 0 else { return }
+        // Particles live until they are 0.25 past an edge, so x/y may lie outside 0...1, and radius
+        // comes from user settings. Reject non-finite input, clamp the cell bounds in Double space
+        // before converting to Int, and skip stamps whose footprint misses the grid entirely
+        // (an empty `top...bottom` range traps).
+        guard amount > 0, amount.isFinite, x.isFinite, y.isFinite, !radius.isNaN, width > 0, height > 0 else { return }
         if radius <= 0 {
             deposit(col: nearestCol(x), row: nearestRow(y), amount: amount, color: color)
             return
         }
-        let left = max(0, Int(((x - radius) * Double(width)).rounded(.down)))
-        let right = min(width - 1, Int(((x + radius) * Double(width)).rounded(.up)))
-        let top = max(0, Int(((y - radius) * Double(height)).rounded(.down)))
-        let bottom = min(height - 1, Int(((y + radius) * Double(height)).rounded(.up)))
+        let r = min(radius, 2)
+        let w = Double(width)
+        let h = Double(height)
+        guard let left = Self.cell((x - r) * w, .down, last: width - 1),
+              let right = Self.cell((x + r) * w, .up, last: width - 1),
+              let top = Self.cell((y - r) * h, .down, last: height - 1),
+              let bottom = Self.cell((y + r) * h, .up, last: height - 1),
+              left <= right, top <= bottom,
+              (x + r) * w >= 0, (x - r) * w <= w, (y + r) * h >= 0, (y - r) * h <= h else { return }
         for row in top...bottom {
             for col in left...right {
                 let px = (Double(col) + 0.5) / Double(width)
                 let py = (Double(row) + 0.5) / Double(height)
-                let falloff = falloff(distance: sqrt((px - x) * (px - x) + (py - y) * (py - y)), radius: radius)
+                let falloff = falloff(distance: sqrt((px - x) * (px - x) + (py - y) * (py - y)), radius: r)
                 if falloff > 0 { deposit(col: col, row: row, amount: amount * falloff, color: color) }
             }
         }
+    }
+
+    /// Grid index for a cell coordinate, clamped to 0...last, or nil when not finite.
+    static func cell(_ value: Double, _ rule: FloatingPointRoundingRule, last: Int) -> Int? {
+        guard value.isFinite, last >= 0 else { return nil }
+        return Int(min(max(value.rounded(rule), 0), Double(last)))
     }
 
     private func falloff(distance: Double, radius: Double) -> Double {
@@ -322,8 +350,9 @@ public struct EffectPad: Equatable {
     }
 
     private mutating func deposit(col: Int, row: Int, amount: Double, color: PadRGB) {
-        guard col >= 0, row >= 0, col < width, row < height else { return }
+        guard col >= 0, row >= 0, col < width, row < height, amount.isFinite else { return }
         let index = row * width + col
+        guard index < pixels.count else { return }
         let clamped = min(1, max(0, amount))
         if clamped >= pixels[index].level {
             pixels[index].red = color.r
@@ -334,11 +363,13 @@ public struct EffectPad: Equatable {
     }
 
     private func nearestCol(_ x: Double) -> Int {
-        min(width - 1, max(0, Int(min(1, max(0, x)) * Double(width))))
+        guard x.isFinite else { return 0 }
+        return min(width - 1, max(0, Int(min(1, max(0, x)) * Double(width))))
     }
 
     private func nearestRow(_ y: Double) -> Int {
-        min(height - 1, max(0, Int(min(1, max(0, y)) * Double(height))))
+        guard y.isFinite else { return 0 }
+        return min(height - 1, max(0, Int(min(1, max(0, y)) * Double(height))))
     }
 
     private mutating func spawnBurst(at point: PadPoint) {
@@ -382,12 +413,15 @@ public struct EffectPad: Equatable {
     }
 
     private mutating func spawn(at point: PadPoint, angle: Double, speed: Double, life: Double, radius: Double) {
+        let vx = cos(angle) * speed
+        let vy = sin(angle) * speed
+        guard vx.isFinite, vy.isFinite, life.isFinite, life > 0, !radius.isNaN else { return }
         if particles.count >= 64 { particles.removeFirst(particles.count - 63) }
         particles.append(EffectParticle(
             x: point.x,
             y: point.y,
-            vx: cos(angle) * speed,
-            vy: sin(angle) * speed,
+            vx: vx,
+            vy: vy,
             life: life,
             maxLife: life,
             radius: radius,
@@ -398,6 +432,8 @@ public struct EffectPad: Equatable {
     private mutating func paint(_ wave: EffectWave) {
         let front = wave.speed * wave.age
         let reach = max(wave.width, 0.0001)
+        guard front.isFinite, reach.isFinite, wave.originX.isFinite, wave.originY.isFinite,
+              wave.dirX.isFinite, wave.dirY.isFinite, width > 0, height > 0 else { return }
         for row in 0..<height {
             for col in 0..<width {
                 let px = (Double(col) + 0.5) / Double(width)
@@ -416,6 +452,7 @@ public struct EffectPad: Equatable {
 
     private func waveIsFinished(_ wave: EffectWave) -> Bool {
         let front = wave.speed * wave.age
+        if !front.isFinite || !wave.width.isFinite || !wave.originX.isFinite || !wave.originY.isFinite { return true }
         let far = sqrt(
             max(wave.originX, 1 - wave.originX) * max(wave.originX, 1 - wave.originX)
                 + max(wave.originY, 1 - wave.originY) * max(wave.originY, 1 - wave.originY)

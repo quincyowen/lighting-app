@@ -23,7 +23,7 @@ public enum TrigPattern {
     public static func hits(_ pattern: String, from: Double, to: Double, swing: Double) -> [Int] {
         let stepArray = steps(pattern)
         let n = stepArray.count
-        if n == 0 || to <= from {
+        if n == 0 || !from.isFinite || !to.isFinite || to <= from {
             return []
         }
         
