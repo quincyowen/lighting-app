@@ -119,4 +119,52 @@ final class EffectPadRobustnessTests: XCTestCase {
             XCTAssertLessThanOrEqual(pad.waves.count, 4)
         }
     }
+
+    /// Judson's repro: choose Burst, single tap (no drag) on the pad -> crash on the next frames.
+    /// A tap is beginStroke + endStroke with no continueStroke (zero-length stroke).
+    func testSingleTapNoDragEveryBrushCenterEdgesAndCorners() {
+        let spots = edges + [(0.5, 0.5), (0.25, 0.75), (0.001, 0.999)]
+        for brush in EffectPad.Brush.allCases {
+            for (x, y) in spots {
+                var pad = EffectPad(brush: brush, seed: 13)
+                pad.beginStroke(x: x, y: y)
+                pad.endStroke()
+                for _ in 0..<90 { pad.tick(dt: 1.0 / 60) }
+                assertSane(pad)
+                // Same spot tapped twice (continueStroke with a zero-length segment).
+                pad.beginStroke(x: x, y: y)
+                pad.continueStroke(x: x, y: y)
+                pad.endStroke()
+                for _ in 0..<90 { pad.tick(dt: 1.0 / 60) }
+                assertSane(pad)
+            }
+        }
+    }
+
+    func testSoakTapsAndDragsEveryBrushWithUITiming() {
+        // Mirrors EffectPadPanel: dt is wall-clock clamped to 0...0.1, coordinates clamped to 0...1.
+        for brush in EffectPad.Brush.allCases {
+            var pad = EffectPad(brush: brush, seed: 21)
+            var state: UInt64 = 0xC0FFEE
+            func rnd() -> Double {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return Double(state >> 11) / 9007199254740992.0
+            }
+            for frame in 0..<4_000 {
+                let phase = frame % 40
+                if phase == 0 {
+                    let x = rnd() < 0.3 ? Double(Int(rnd() * 2)) : rnd()   // often exactly on an edge
+                    let y = rnd() < 0.3 ? Double(Int(rnd() * 2)) : rnd()
+                    pad.beginStroke(x: x, y: y)
+                    if frame % 80 == 0 { pad.endStroke() }                  // tap
+                } else if phase < 12 && frame % 80 != 0 {
+                    pad.continueStroke(x: min(1, max(0, rnd() * 1.4 - 0.2)), y: min(1, max(0, rnd() * 1.4 - 0.2)))
+                } else if phase == 12 {
+                    pad.endStroke()
+                }
+                pad.tick(dt: min(0.1, rnd() < 0.02 ? 0.1 : 1.0 / 60))
+            }
+            assertSane(pad)
+        }
+    }
 }
