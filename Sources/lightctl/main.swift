@@ -40,7 +40,11 @@ enum LightCtl {
             case "import-ofl":
                 try importFixture(invocation, kind: .ofl)
             case "import-lightkey":
-                try importFixture(invocation, kind: .lightkey)
+                if invocation.positionals.first?.lowercased().hasSuffix(".lightkeyproj") == true {
+                    try importLightkeyProject(invocation)
+                } else {
+                    try importFixture(invocation, kind: .lightkey)
+                }
             case "mcp":
                 try mcp(invocation)
             default:
@@ -94,6 +98,28 @@ private func importFixture(_ invocation: Invocation, kind: ImportKind) throws {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let encoded = try encoder.encode(type)
     print(String(data: encoded, encoding: .utf8) ?? "")
+}
+
+/// `lightctl import-lightkey <file.lightkeyproj> [out.json]` writes a show file and prints the import summary.
+private func importLightkeyProject(_ invocation: Invocation) throws {
+    guard let path = invocation.positionals.first else {
+        throw LightError("Give a .lightkeyproj file to import")
+    }
+    let url = URL(fileURLWithPath: path)
+    let data = try Data(contentsOf: url)
+    guard case .show(let show, let report) = try ShowImport.importData(data, filename: url.lastPathComponent) else {
+        throw LightError("\(url.lastPathComponent) is not a Lightkey project")
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let encoded = try encoder.encode(show)
+    if invocation.positionals.count > 1 {
+        try encoded.write(to: URL(fileURLWithPath: invocation.positionals[1]))
+        print(report.logText)
+    } else {
+        print(String(data: encoded, encoding: .utf8) ?? "")
+        fputs(report.logText + "\n", stderr)
+    }
 }
 
 private func mcp(_ invocation: Invocation) throws {
@@ -462,6 +488,7 @@ lightctl — drive a LightEngine show
   lightctl discover --seconds 3
   lightctl import-ofl fixture.json
   lightctl import-lightkey fixture.tsv
+  lightctl import-lightkey project.lightkeyproj show.json
   lightctl mcp <show.json>
   lightctl mcp <show.json> --read-only
   lightctl mcp <show.json> --http 53721

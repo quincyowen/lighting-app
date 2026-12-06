@@ -4,13 +4,13 @@ import XCTest
 final class MCPRegistryTests: XCTestCase {
     func testToolListAndDispatch() throws {
         XCTAssertEqual(MCPToolRegistry.tools.map { $0.name }, MCPToolRegistry.toolNames)
-        XCTAssertEqual(MCPToolRegistry.toolNames.count, 24)
-        XCTAssertEqual(Set(MCPToolRegistry.toolNames).count, 24)
+        XCTAssertEqual(MCPToolRegistry.toolNames.count, 25)
+        XCTAssertEqual(Set(MCPToolRegistry.toolNames).count, 25)
         XCTAssertTrue(MCPToolRegistry.toolNames.contains("recall_preset"))
         XCTAssertTrue(MCPToolRegistry.toolNames.contains("list_presets"))
         XCTAssertTrue(MCPToolRegistry.readOnlyNames.contains("list_presets"))
         XCTAssertFalse(MCPToolRegistry.readOnlyNames.contains("recall_preset"))
-        XCTAssertEqual(Array(MCPToolRegistry.toolNames.suffix(9)), ["import_cues", "build_song_look", "run_effect", "list_cues", "suggest_energies", "get_dmx", "set_color_temperature", "get_stage", "cue_from_slide"])
+        XCTAssertEqual(Array(MCPToolRegistry.toolNames.suffix(10)), ["import_cues", "build_song_look", "run_effect", "list_cues", "suggest_energies", "get_dmx", "set_color_temperature", "get_stage", "cue_from_slide", "import_lightkey"])
         let e = try MCPRig.engine()
         XCTAssertEqual(MCPToolRegistry.call(e, name: "set_haze", args: ["percent": 5]), .ok("Haze 5% (fan 25%) on hz"))
         XCTAssertEqual(MCPToolRegistry.call(e, name: "list_rig", args: [:]).isError, false)
@@ -54,7 +54,7 @@ final class MCPRegistryTests: XCTestCase {
         let open = MCPToolRegistry.server(engine: e)
         let list = MCPRig.object(open.handle(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)!)
         let listed = (list["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
-        XCTAssertEqual(listed.count, 24)
+        XCTAssertEqual(listed.count, 25)
         let presets = listed.first { $0["name"] as? String == "list_presets" }
         let color = listed.first { $0["name"] as? String == "set_color" }
         XCTAssertEqual((presets?["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)

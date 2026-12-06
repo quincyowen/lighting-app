@@ -24,6 +24,8 @@ struct LightingApp: App {
                     .keyboardShortcut("n")
                 Button("Open…") { session.openShow() }
                     .keyboardShortcut("o")
+                Button("Import Lightkey Project…") { session.importFile(extensions: ["lightkeyproj"]) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
                 Button("Save") { session.save() }
                     .keyboardShortcut("s")
                 Button("Save As…") { session.saveAs() }

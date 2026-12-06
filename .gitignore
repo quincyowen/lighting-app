@@ -4,3 +4,6 @@
 /LightEngine.xcodeproj
 .DS_Store
 Package.resolved
+
+# Real Lightkey projects for the local-only import test. Never commit them.
+Tests/Fixtures/Private/

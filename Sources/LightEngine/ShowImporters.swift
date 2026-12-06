@@ -168,6 +168,16 @@ public enum FixtureMatch {
     }
 }
 
+/// Per fixture: its id here, its mode's feature map, and the profile's pan and tilt range in degrees.
+struct LightkeyFixtureInfo {
+    var id: String
+    var map: LightkeyModeMap
+    var panRange: Double
+    var tiltRange: Double
+}
+
+/// Reads a user's own .lightkeyproj (an NSKeyedArchiver binary plist). Field names follow the MIT-licensed
+/// unofficial map at https://github.com/jimhoggey/Lightkey-Skill and the user's own project. No Lightkey code or assets are used.
 enum LightkeyProjectImport {
     static func read(_ data: Data, library: [FixtureType], name: String? = nil) throws -> (Show, ImportReport) {
         var format = PropertyListSerialization.PropertyListFormat.xml
@@ -184,51 +194,35 @@ enum LightkeyProjectImport {
         }
         let graph = ArchiveGraph(objects: objects)
         var unmapped: [String] = []
-        let known: Set<String> = [
-            "LXDMXFixture", "LXFixtureProfile", "LXPersonality", "LXDMXUniverse",
-            "LXPreset", "LXPresetGroup", "LXRootPresetGroup", "LXCue", "LXCpanButton",
-            "LXControlPanel", "LXBindingsCategory", "LXBindingsConfiguration", "LXBinding",
-            "LXMIDITrigger", "LXAction", "NSArray", "NSMutableArray", "NSDictionary",
-            "NSMutableDictionary", "NSSet", "NSUUID", "NSMutableString", "NSString",
-        ]
-        var seen: Set<String> = []
-        for object in objects {
-            guard let name = graph.className(object), name.hasPrefix("LX"), !known.contains(name) else { continue }
-            if seen.insert(name).inserted {
-                unmapped.append(name)
-            }
-        }
-        if seen.contains(where: { $0.lowercased().contains("effect") }) || objects.contains(where: { graph.className($0)?.contains("Effect") == true }) {
-            if !unmapped.contains(where: { $0.lowercased().contains("effect") }) {
-                unmapped.append("native effects")
-            }
-        }
-
-        var notes = [
-            "Lightkey project read with the field names from the MIT-licensed unofficial map at https://github.com/jimhoggey/Lightkey-Skill. Native effects and movement paths are reported, not decoded.",
-        ]
+        var notes: [String] = []
+        var stats = LightkeyImportStats()
         var profiles: [String: FixtureType] = [:]
+        var modeMaps: [String: [LightkeyModeMap]] = [:]
+        var ranges: [String: (pan: Double, tilt: Double)] = [:]
         for profile in graph.instances(of: "LXFixtureProfile") {
             let name = graph.string(profile["name"]) ?? "Fixture"
             let manufacturer = graph.string(profile["manufacturer"])
             let personalities = graph.array(profile["personalities"])
             var modes: [FixtureMode] = []
+            var maps: [LightkeyModeMap] = []
             for (modeIndex, personality) in personalities.enumerated() {
-                let footprint = graph.int(personality["footprint"])
+                let footprint = graph.int(personality["footprint"]).map { min(512, max(0, $0)) }
                 let modeName = graph.string(personality["customName"])
                     ?? graph.string(personality["name"])
                     ?? (footprint.map { "Mode \(modeIndex + 1) (\($0) ch)" } ?? "Mode \(modeIndex + 1)")
                 let caps = graph.array(personality["capabilities"])
                 var channels: [ChannelDef] = []
+                var map = LightkeyModeMap()
                 var usedAttributes: Set<String> = []
-                let sorted = caps.enumerated().sorted { lhs, rhs in
-                    let left = graph.int(lhs.element["channel"]) ?? lhs.offset + 1
-                    let right = graph.int(rhs.element["channel"]) ?? rhs.offset + 1
-                    return left < right
-                }
-                var expected = 1
-                for (offset, cap) in sorted {
-                    let channelNumber = graph.int(cap["channel"]) ?? offset + 1
+                var goboWheels = 0
+                var colorWheels = 0
+                let sorted = caps.enumerated().map { offset, cap in
+                    (channel: min(511, max(0, graph.int(cap["channel"]) ?? offset)), cap: cap)
+                }.sorted { $0.channel < $1.channel }
+                var expected = 0
+                for (channelNumber, cap) in sorted {
+                    // A second capability on a channel already placed (a conditional range) adds no channel.
+                    if channelNumber < expected { continue }
                     while expected < channelNumber {
                         channels.append(ChannelDef(attribute: "", kind: .other, fadeable: false, gap: true))
                         expected += 1
@@ -245,54 +239,127 @@ enum LightkeyProjectImport {
                     }
                     var attribute = mapped.attribute
                     if !attribute.isEmpty && !usedAttributes.insert(attribute).inserted {
-                        attribute = "\(attribute)-\(channelNumber)"
+                        attribute = "\(attribute)-\(channelNumber + 1)"
+                        usedAttributes.insert(attribute)
                     }
+                    let settings = lightkeySettings(cap, graph: graph)
                     channels.append(ChannelDef(
                         attribute: attribute,
                         kind: mapped.kind,
                         fadeable: mapped.fadeable,
-                        sourceName: label
+                        sourceName: label,
+                        capabilities: capabilityRanges(settings, className: className)
                     ))
+                    map.channels[channelNumber] = attribute
+                    map.settings[attribute] = settings
+                    let beams = beamIndexes(cap["beamIndexes"], graph: graph)
+                    if beams.count == 1, let beam = beams.first {
+                        map.beams[beam, default: [:]][mapped.attribute] = attribute
+                    } else {
+                        if beams.count > 1 { map.multiRangeBeams += 1 }
+                        var feature = mapped.attribute
+                        if className == "LXGoboCapability" { feature = "gobo\(goboWheels)"; goboWheels += 1 }
+                        if className == "LXColorWheelCapability" { feature = "colorwheel\(colorWheels)"; colorWheels += 1 }
+                        if map.global[feature] == nil { map.global[feature] = attribute }
+                    }
+                    if className == "LXZoomCapability",
+                       let params = settings.first?.params,
+                       let low = (params["minAngle"] as? NSNumber)?.doubleValue,
+                       let high = (params["maxAngle"] as? NSNumber)?.doubleValue {
+                        map.zoomAngles = (low, high)
+                    }
                     expected = channelNumber + 1
                 }
+                if let footprint {
+                    // 16-bit channels take two DMX slots.
+                    while channels.reduce(0, { $0 + ($1.resolution == .bit16 ? 2 : 1) }) < footprint {
+                        channels.append(ChannelDef(attribute: "", kind: .other, fadeable: false, gap: true))
+                    }
+                }
                 modes.append(FixtureMode(id: "mode-\(modeIndex)", name: modeName, channels: channels))
+                maps.append(map)
             }
             if modes.isEmpty {
                 modes = [FixtureMode(id: "default", name: "Default", channels: [
                     ChannelDef(attribute: "dimmer", kind: .intensity, sourceName: "Dimmer"),
                 ])]
+                var map = LightkeyModeMap()
+                map.global["dimmer"] = "dimmer"
+                maps = [map]
                 unmapped.append("profile \(name) had no personalities; a dimmer was assumed")
             }
             let uuid = graph.uuidString(profile["UUID"]) ?? slug(name)
+            var typeID = slug(name).isEmpty ? uuid.lowercased() : slug(name)
+            if profiles.values.contains(where: { $0.id == typeID }) { typeID = uniqueID(typeID, taken: Set(profiles.values.map(\.id))) }
             let type = FixtureType(
-                id: slug(name).isEmpty ? uuid : slug(name),
+                id: typeID,
                 name: name,
                 manufacturer: manufacturer,
                 modes: modes,
                 model: name,
-                wheels: profileWheels(personalities, graph: graph)
+                wheels: profileWheels(personalities, graph: graph),
+                physical: lightkeyPhysical(profile, graph: graph)
             )
             profiles[uuid] = type
+            modeMaps[uuid] = maps
+            let pan = graph.double(profile["panRange"]) ?? 0
+            let tilt = graph.double(profile["tiltRange"]) ?? 0
+            ranges[uuid] = (pan > 0 ? pan : 540, tilt > 0 ? tilt : 270)
         }
 
         _ = library
-        let assembled = try assemble(graph: graph, top: top, profiles: profiles, notes: &notes, unmapped: &unmapped, name: name)
-        notes.insert("Imported \(assembled.show.fixtures.count) fixtures and \(assembled.show.pages.count) live pages. \(assembled.show.fixtures.filter { $0.layerID == "storage" }.count) fixtures are in storage, so they are not on the stage plot.", at: 0)
-        if !unmapped.isEmpty { notes.append("Movement paths and native effects were kept as names. They do not play back yet.") }
-        notes.append("Button colors are not stored in this Lightkey file, so each button is tinted from its frame.")
+        let assembled = try assemble(graph: graph, top: top, profiles: profiles, modeMaps: modeMaps, ranges: ranges, stats: &stats, unmapped: &unmapped, name: name)
+        let show = assembled.show
+        notes.append(contentsOf: summary(show: show, assembled: assembled, stats: stats))
         if assembled.usesESP {
             notes.append("This show was saved for ENTTEC ESP Net. Switch the Storm to Art-Net or sACN in its web page before sending DMX. The project file has no IP address.")
         }
-        return (assembled.show, ImportReport(notes: notes, unmapped: Array(Set(unmapped)).sorted()))
+        return (show, ImportReport(notes: notes, unmapped: Array(Set(unmapped)).sorted()))
+    }
+
+    /// Imported / approximated / skipped lines for the import window.
+    private static func summary(show: Show, assembled: Assembled, stats: LightkeyImportStats) -> [String] {
+        let stored = show.fixtures.filter(\.inStorage).count
+        let buttons = show.pages.reduce(0) { $0 + $1.frames.filter { $0.kind == "button" || $0.kind == "flash" }.count }
+        let faders = show.pages.reduce(0) { $0 + $1.frames.filter { $0.kind == "fader" }.count }
+        let universes = max(show.universeOutputs.count, Set(show.fixtures.map(\.universe)).count)
+        var imported = "Imported: \(show.fixtures.count) fixtures (\(show.fixtureTypes.count) profiles, \(universes) universes"
+        imported += stored > 0 ? ", \(stored) in storage)" : ")"
+        imported += ", \(assembled.libraryPresets) presets, \(assembled.lightkeyCues) cues, \(assembled.cueLists) cue lists, \(show.sequences.count) sequences, \(show.groups.count) groups"
+        imported += ", \(show.pages.count) live pages with \(buttons) buttons and \(faders) faders, \(show.midi.count) MIDI triggers, \(show.hotkeys.count) keyboard shortcuts."
+        var approx: [String] = []
+        if stats.positionsApproximated > 0 { approx.append("pan/tilt in \(stats.positionsApproximated) preset values (angles turned into fader levels from each profile's pan and tilt range)") }
+        if stats.effectsMapped > 0 { approx.append("\(stats.effectsMapped) effects (each became the closest built-in effect)") }
+        if stats.strobesApproximated > 0 { approx.append("\(stats.strobesApproximated) strobe settings") }
+        if stats.colorWheelsMatched > 0 { approx.append("\(stats.colorWheelsMatched) colour-wheel picks (closest slot)") }
+        if stats.cuesWithSequence > 0 { approx.append("\(stats.cuesWithSequence) cues that run a sequence (they start on its first step)") }
+        if assembled.multiRangeBeams > 0 { approx.append("\(assembled.multiRangeBeams) pixel channels that span several beams (mapped fixture-wide)") }
+        var skipped: [String] = []
+        if stats.effectsSkipped > 0 { skipped.append("\(stats.effectsSkipped) effects with no close match") }
+        if assembled.movementPaths > 0 { skipped.append("\(assembled.movementPaths) movement path shapes") }
+        if stats.extraSegmentsSkipped > 0 { skipped.append("\(stats.extraSegmentsSkipped) pixel segments with no matching beam") }
+        let features = stats.skippedFeatures.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key) ×\($0.value)" }
+        if !features.isEmpty { skipped.append("preset values for \(features.joined(separator: ", "))") }
+        if assembled.inactiveTriggers > 0 { skipped.append("\(assembled.inactiveTriggers) triggers with no cue or page here") }
+        var lines = [imported]
+        lines.append(approx.isEmpty ? "Approximated: nothing." : "Approximated: " + approx.joined(separator: "; ") + ".")
+        lines.append(skipped.isEmpty ? "Skipped: nothing." : "Skipped: " + skipped.joined(separator: "; ") + ".")
+        return lines
     }
 
     private struct Assembled {
         var show: Show
         var usesESP: Bool
+        var libraryPresets = 0
+        var lightkeyCues = 0
+        var cueLists = 0
+        var movementPaths = 0
+        var multiRangeBeams = 0
+        var inactiveTriggers = 0
     }
 
-    private static func assemble(graph: ArchiveGraph, top: [String: Any], profiles: [String: FixtureType], notes: inout [String], unmapped: inout [String], name: String?) throws -> Assembled {
-        let fixtureTypes = Array(profiles.values)
+    private static func assemble(graph: ArchiveGraph, top: [String: Any], profiles: [String: FixtureType], modeMaps: [String: [LightkeyModeMap]], ranges: [String: (pan: Double, tilt: Double)], stats: inout LightkeyImportStats, unmapped: inout [String], name: String?) throws -> Assembled {
+        let fixtureTypes = profiles.values.sorted { $0.id < $1.id }
         var universeOf: [String: Int] = [:]
         var universeOutputs: [UniverseOutput] = []
         var usesESP = false
@@ -324,6 +391,7 @@ enum LightkeyProjectImport {
 
         var fixtures: [Fixture] = []
         var fixtureUUID: [String: String] = [:]
+        var fixtureInfo: [String: LightkeyFixtureInfo] = [:]
         for raw in graph.instances(of: "LXDMXFixture") {
             let profileID = graph.uuidString(raw["fixtureProfileUUID"]) ?? ""
             let type = profiles[profileID] ?? fixtureTypes.first
@@ -332,9 +400,9 @@ enum LightkeyProjectImport {
             let mode = type.modes[modeIndex]
             let shortName = graph.string(raw["shortName"]) ?? "fixture"
             let unique = uniqueID(slug(shortName).isEmpty ? "fixture" : slug(shortName), taken: Set(fixtures.map(\.id)))
-            let address = (graph.int(raw["address"]) ?? 0) + 1
+            let address = min(512, max(0, graph.int(raw["address"]) ?? 0)) + 1
             let uuid = graph.uuidString(raw["UUID"]) ?? unique
-            let universe = universeOf[uuid] ?? max(1, graph.int(raw["universe"]) ?? 1)
+            let universe = universeOf[uuid] ?? min(63999, max(1, graph.int(raw["universe"]) ?? 1))
             let point = positions[uuid]
             let house = shortName.uppercased().hasPrefix("P") && shortName.dropFirst().first?.isNumber == true
             fixtures.append(Fixture(
@@ -353,6 +421,9 @@ enum LightkeyProjectImport {
                 inStorage: stored.contains(uuid)
             ))
             fixtureUUID[uuid] = unique
+            let maps = modeMaps[profileID] ?? []
+            let range = ranges[profileID] ?? (540, 270)
+            fixtureInfo[LightkeyValues.uuidKey(uuid)] = LightkeyFixtureInfo(id: unique, map: maps.indices.contains(modeIndex) ? maps[modeIndex] : LightkeyModeMap(), panRange: range.pan, tiltRange: range.tilt)
         }
         if fixtureTypes.isEmpty && fixtures.isEmpty {
             unmapped.append("no fixtures were found")
@@ -369,10 +440,14 @@ enum LightkeyProjectImport {
             let uuid = graph.uuidString(raw["UUID"]) ?? "preset-\(presets.count + 1)"
             let id = uniqueID(uuid.lowercased(), taken: Set(presets.map(\.id)))
             var values: [String: [String: CueCell]] = [:]
-            if let bytes = graph.data(raw["fpStore"]), let inner = try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as? [String: Any] {
-                values = presetValues(inner, fixtures: fixtureUUID)
+            var effects: [CueEffect] = []
+            if let bytes = graph.data(raw["fpStore"]),
+               let plist = try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil),
+               let inner = graph.dictionaryValue(plist) {
+                values = presetValues(inner, fixtures: fixtureInfo, stats: &stats)
+                effects = presetEffects(inner, presetID: id, fixtures: fixtureInfo, stats: &stats)
             }
-            presets.append(Preset(id: id, name: name, fixtureValues: values, folder: folders[uuid]))
+            presets.append(Preset(id: id, name: name, fixtureValues: values, effects: effects, folder: folders[uuid]))
             presetByUUID[uuid] = id
         }
 
@@ -395,16 +470,47 @@ enum LightkeyProjectImport {
         var cues: [Cue] = []
         var playbacks: [Playback] = []
         var playbackForCue: [String: String] = [:]
+        var sequences: [Sequence] = []
+        var sequenceByUUID: [String: Sequence] = [:]
+        for raw in graph.instances(of: "LXSequence") {
+            let name = graph.string(raw["name"]) ?? "Sequence"
+            let uuid = graph.uuidString(raw["UUID"]) ?? "seq-\(sequences.count + 1)"
+            let hold = max(0, graph.double(raw["holdDuration"]) ?? 1)
+            let fade = max(0, graph.double(raw["crossfadeDuration"]) ?? 0)
+            let steps = graph.array(raw["childNodes"]).compactMap { node -> SequenceStep? in
+                guard let presetUUID = graph.uuidString(node["UUID"]), let presetID = presetByUUID[presetUUID] else { return nil }
+                return SequenceStep(presetID: presetID, hold: hold, fade: fade)
+            }
+            guard !steps.isEmpty else { continue }
+            let repeatCount = graph.int(raw["repeatCount"]).map { max(0, $0) }
+            let sequence = Sequence(
+                id: uniqueID("seq-\(uuid.lowercased())", taken: Set(sequences.map(\.id))),
+                name: name,
+                steps: steps,
+                timing: .seconds,
+                repeatCount: repeatCount,
+                freezeOnCompletion: graph.bool(raw["freezesAtEnd"]) ?? false,
+                speedRate: max(0.01, graph.double(raw["speed"]) ?? 1)
+            )
+            sequences.append(sequence)
+            sequenceByUUID[uuid] = sequence
+        }
+
         for raw in graph.instances(of: "LXCue") {
             let name = graph.string(raw["name"]) ?? "Cue"
             let uuid = graph.uuidString(raw["UUID"]) ?? "cue-\(cues.count + 1)"
             let id = uniqueID(uuid.lowercased(), taken: Set(cues.map(\.id)))
             let presetIDs = graph.array(raw["presets"]).compactMap { preset -> String? in
                 if let uuid = graph.uuidString(preset["UUID"]), let id = presetByUUID[uuid] { return id }
+                if graph.className(preset) == "LXSequence" {
+                    guard let uuid = graph.uuidString(preset["UUID"]), let sequence = sequenceByUUID[uuid] else { return nil }
+                    stats.cuesWithSequence += 1
+                    return sequence.steps.first?.presetID
+                }
                 let name = graph.string(preset["name"]) ?? ""
                 return presets.first { $0.name == name }?.id
             }
-            let fade = graph.double(raw["fadeDuration"]) ?? graph.double(raw["fadeInDuration"]) ?? 0
+            let fade = max(0, graph.double(raw["fadeDuration"]) ?? graph.double(raw["fadeInDuration"]) ?? 0)
             cues.append(Cue(
                 id: id,
                 name: name,
@@ -495,8 +601,9 @@ enum LightkeyProjectImport {
         applyLiveStacking(&playbacks, pages: pages)
         var midi: [MIDIBinding] = []
         var hotkeys: [HotkeyBinding] = []
+        var inactiveTriggers = 0
         for raw in graph.instances(of: "LXBinding") {
-            guard let action = graph.object(raw["action"]) else { continue }
+            guard let action = graph.object(raw["action"]) else { inactiveTriggers += 1; continue }
             let params = graph.dictionary(action["params"])
             let kind = graph.string(params["type"]) ?? ""
             let cueUUID = graph.uuidString(params["cueUUID"]) ?? ""
@@ -504,13 +611,15 @@ enum LightkeyProjectImport {
             let behavior = graph.int(params["activationBehavior"]) ?? 1
             let verb = midiVerb(kind: kind, behavior: behavior)
             if let trigger = graph.object(raw["trigger"]), graph.className(trigger) == "LXMIDITrigger" {
-                let channel = min(16, max(1, (graph.int(trigger["channel"]) ?? 0) + 1))
+                let channel = min(15, max(0, graph.int(trigger["channel"]) ?? 0)) + 1
                 let command = graph.int(trigger["commandType"]) ?? 159
                 let page = playbackID.flatMap { cuePage[$0] }
                 if command == 207 {
                     let program = graph.int(trigger["programNumber"]) ?? 0
                     if let pageUUID = graph.uuidString(params["livePageUUID"]), let livePage = pageByUUID[pageUUID] {
-                        midi.append(MIDIBinding(channel: channel, note: program, action: .page, livePage: livePage))
+                        midi.append(MIDIBinding(channel: channel, note: min(127, max(0, program)), action: .page, livePage: livePage))
+                    } else {
+                        inactiveTriggers += 1
                     }
                 } else if command == 191 {
                     let controller = graph.int(trigger["controllerNumber"]) ?? 0
@@ -519,20 +628,28 @@ enum LightkeyProjectImport {
                     midi.append(MIDIBinding(channel: channel, note: value, action: transportVerb(kind), playbackID: list, controller: controller, controllerValue: value))
                 } else {
                     let note = min(127, max(0, graph.int(trigger["note"]) ?? 0))
+                    if playbackID == nil && (kind.isEmpty || kind.hasSuffix("Cue") && !cueUUID.isEmpty || kind == "ToggleCue") {
+                        inactiveTriggers += 1
+                        continue
+                    }
                     midi.append(MIDIBinding(channel: channel, note: note, action: verb, playbackID: playbackID, livePage: page))
                 }
             } else if let trigger = graph.object(raw["trigger"]), graph.className(trigger) == "LXKeyTrigger", let playbackID {
-                let shortcut = graph.object(trigger["shortcut"]) ?? trigger
+                var shortcut = graph.dictionary(trigger["shortcut"])
+                if shortcut.isEmpty { shortcut = trigger }
                 let key = (graph.string(shortcut["charactersIgnoringModifiers"]) ?? graph.string(shortcut["characters"]) ?? "").lowercased()
                 guard key.count == 1 || key == " " else { continue }
                 let letter = key == " " ? "space" : key
+                let chord = LightkeyValues.chord(key: letter, modifierFlags: graph.int(shortcut["modifierFlags"]) ?? 0)
+                let page = cuePage[playbackID]
+                guard !hotkeys.contains(where: { $0.chord == chord && $0.livePage == page }) else { continue }
                 hotkeys.append(HotkeyBinding(
                     id: "lk-\(playbackID)-\(letter)",
-                    chord: HotkeyChord(key: letter),
+                    chord: chord,
                     mode: behavior == 0 ? .hold : .toggle,
                     action: behavior == 0 ? .flash : .toggle,
                     playbackID: playbackID,
-                    livePage: cuePage[playbackID]
+                    livePage: page
                 ))
             }
         }
@@ -549,9 +666,19 @@ enum LightkeyProjectImport {
             midi: midi,
             scene: plotScene(graph: graph, top: top),
             hotkeys: hotkeys,
+            sequences: sequences,
             universeOutputs: universeOutputs
         )
-        return Assembled(show: show, usesESP: usesESP)
+        var assembled = Assembled(show: show, usesESP: usesESP)
+        var library: Set<String> = []
+        if let root = graph.object(top["rootPresetGroup"]) { countPresets(root, graph: graph, into: &library) }
+        assembled.libraryPresets = library.isEmpty ? presets.count : library.count
+        assembled.lightkeyCues = cues.count
+        assembled.cueLists = playbacks.filter { $0.id.hasPrefix("list-") }.count
+        assembled.movementPaths = graph.array(top["movementPaths"]).count
+        assembled.multiRangeBeams = modeMaps.values.flatMap { $0 }.reduce(0) { $0 + $1.multiRangeBeams }
+        assembled.inactiveTriggers = inactiveTriggers
+        return assembled
     }
 
     private static func walkPresets(_ node: [String: Any], path: [String], graph: ArchiveGraph, into folders: inout [String: String]) {
@@ -586,7 +713,7 @@ enum LightkeyProjectImport {
             result.append(LiveFrame(
                 id: "btn-\(cueUUID.isEmpty ? "\(result.count)" : cueUUID.lowercased())",
                 title: title,
-                kind: behavior == 1 ? "flash" : "button",
+                kind: (graph.int(item["type"]) ?? 0) == 1 ? "fader" : (behavior == 1 ? "flash" : "button"),
                 playbackID: playback,
                 x: rect.0,
                 y: rect.1,
@@ -705,28 +832,256 @@ enum LightkeyProjectImport {
         return palette[abs(basis) % palette.count]
     }
 
-    private static func presetValues(_ inner: [String: Any], fixtures: [String: String]) -> [String: [String: CueCell]] {
+    private static func presetValues(_ inner: [String: Any], fixtures: [String: LightkeyFixtureInfo], stats: inout LightkeyImportStats) -> [String: [String: CueCell]] {
         var values: [String: [String: CueCell]] = [:]
-        let containers = (inner["umbrellaContainers"] as? [String: Any]) ?? (inner["containers"] as? [String: Any]) ?? [:]
+        let containers = dict(inner["umbrellaContainers"]) ?? dict(inner["containers"]) ?? [:]
         for (uuid, raw) in containers {
-            guard let body = raw as? [String: Any], let fixtureID = fixtures[uuid] else { continue }
-            let segments = (body["segmentContainers"] as? [[String: Any]])
-                ?? ((body["subcontainers"] as? [[String: Any]])?.compactMap { $0["content"] as? [String: Any] })
+            guard let body = dict(raw), let info = fixtures[LightkeyValues.uuidKey(uuid)] else { continue }
+            let map = info.map
+            let segments = (body["segmentContainers"] as? [Any])?.compactMap { dict($0) }
+                ?? ((body["subcontainers"] as? [Any])?.compactMap { dict(dict($0)?["content"]) })
                 ?? []
-            guard let segment = segments.first else { continue }
             var cells: [String: CueCell] = [:]
-            if let intensity = segment["intensity"] as? Double {
-                cells["dimmer"] = CueCell(value: intensity)
+            let masterDimmer = map.global["dimmer"]
+            for (index, segment) in segments.enumerated() {
+                let target: [String: String]
+                if let beam = map.beams[index] {
+                    target = beam
+                } else if index == 0 {
+                    target = map.global
+                } else {
+                    if segment["color"] != nil || segment["intensity"] != nil { stats.extraSegmentsSkipped += 1 }
+                    continue
+                }
+                let intensity = number(segment["intensity"])
+                if let intensity, let attribute = target["dimmer"] ?? (index == 0 ? masterDimmer : nil) {
+                    cells[attribute] = CueCell(value: min(1, max(0, intensity)))
+                }
+                // Fixtures with no dimmer channel take intensity in their colour mix, as Lightkey does.
+                let scale = (target["dimmer"] == nil && masterDimmer == nil) ? min(1, max(0, intensity ?? 1)) : 1
+                if let first = (segment["color"] as? [Any])?.first, let packed = int64(first) {
+                    let rgb = LightkeyValues.unpackColor(packed)
+                    if let a = target["red"] { cells[a] = CueCell(value: rgb.red * scale) }
+                    if let a = target["green"] { cells[a] = CueCell(value: rgb.green * scale) }
+                    if let a = target["blue"] { cells[a] = CueCell(value: rgb.blue * scale) }
+                    if target["red"] == nil, let wheel = map.global["colorwheel0"], index == 0,
+                       let slot = LightkeyValues.nearestSlot(red: rgb.red, green: rgb.green, blue: rgb.blue, in: map.settings[wheel] ?? []) {
+                        cells[wheel] = CueCell(value: slot.middle)
+                        stats.colorWheelsMatched += 1
+                    }
+                }
+                let white = max(number(segment["warmWhite"]) ?? -1, number(segment["coolWhite"]) ?? -1)
+                if white >= 0, let a = target["white"] { cells[a] = CueCell(value: min(1, white) * scale) }
+                guard index == 0 else { continue }
+                if let pan = number(segment["panAngle"]), let a = map.global["pan"] {
+                    cells[a] = CueCell(value: LightkeyValues.angleToFader(radians: pan, rangeDegrees: info.panRange))
+                    stats.positionsApproximated += 1
+                }
+                if let tilt = number(segment["tiltAngle"]), let a = map.global["tilt"] {
+                    cells[a] = CueCell(value: LightkeyValues.angleToFader(radians: tilt, rangeDegrees: info.tiltRange))
+                }
+                if let state = number(segment["shutterState"]), state == 1, let a = map.global["shutter"] {
+                    // State 2 is an open shutter (the channel default). State 1 strobes.
+                    let settings = map.settings[a] ?? []
+                    if let strobe = settings.first(where: { (($0.params["mode"] as? NSNumber)?.intValue ?? -1) == 2 }) ?? settings.last {
+                        cells[a] = CueCell(value: LightkeyValues.level(in: strobe, fraction: number(segment["strobeSpeed"]) ?? 0.5))
+                        stats.strobesApproximated += 1
+                    }
+                }
             }
-            if let color = (segment["color"] as? [Any])?.first {
-                let packed = (color as? NSNumber)?.int64Value ?? Int64((color as? Int) ?? 0)
-                cells["red"] = CueCell(value: Double((packed >> 32) & 0xffff) / 65535)
-                cells["green"] = CueCell(value: Double((packed >> 16) & 0xffff) / 65535)
-                cells["blue"] = CueCell(value: Double(packed & 0xffff) / 65535)
+            for (key, value) in dict(body["fixtureContainer"]) ?? [:] {
+                if let cell = fixtureFeature(key, value, map: map, stats: &stats) {
+                    cells[cell.attribute] = CueCell(value: cell.value)
+                }
             }
-            values[fixtureID] = cells
+            if !cells.isEmpty { values[info.id] = cells }
         }
         return values
+    }
+
+    /// One fixture-wide preset value (zoom, focus, gobo, custom channel, ...) to an attribute level.
+    private static func fixtureFeature(_ key: String, _ value: Any, map: LightkeyModeMap, stats: inout LightkeyImportStats) -> (attribute: String, value: Double)? {
+        if key.hasPrefix("custom--") {
+            // custom--<profile UUID>--<personality>--<channel>: [setting index, fraction]
+            let parts = key.components(separatedBy: "--")
+            guard parts.count >= 4, let channel = Int(parts[parts.count - 1]), let attribute = map.channels[channel] else {
+                stats.skip("custom channels"); return nil
+            }
+            let pair = (value as? [Any]) ?? []
+            let index = pair.first.flatMap { int64($0) }.map { Int(clamping: $0) } ?? 0
+            let fraction = pair.count > 1 ? (number(pair[1]) ?? 0) : 0
+            let settings = map.settings[attribute] ?? []
+            guard settings.indices.contains(index) else { stats.skip("custom channels"); return nil }
+            return (attribute, LightkeyValues.level(in: settings[index], fraction: fraction))
+        }
+        switch key {
+        case "zoomAngle":
+            guard let a = map.global["zoom"], let degrees = number(value) else { break }
+            if let angles = map.zoomAngles, let level = LightkeyValues.zoomLevel(degrees: degrees, minAngle: angles.min, maxAngle: angles.max) {
+                return (a, level)
+            }
+            stats.skip("zoom")
+            return nil
+        case "focus":
+            if let a = map.global["focus"], let v = number(value) { return (a, min(1, max(0, v))) }
+        case "fogAmount":
+            if let a = map.global["fog"] ?? map.global["dimmer"], let v = number(value) { return (a, min(1, max(0, v))) }
+        case "vectorSpeed":
+            if let a = map.global["speed"], let v = number(value) { return (a, min(1, max(0, v))) }
+        case "speedMode":
+            return nil
+        default:
+            if key.hasPrefix("gobo"), let wheel = Int(key.dropFirst(4)), let a = map.global["gobo\(wheel)"],
+               let id = dict(value)?["id"] as? String,
+               let slot = (map.settings[a] ?? []).first(where: { ($0.params["goboIdentifier"] as? String) == id }) {
+                return (a, slot.middle)
+            }
+            if key.hasPrefix("color"), let wheel = Int(key.dropFirst(5)), let a = map.global["colorwheel\(wheel)"],
+               let component = dict(dict(value)?["component"]),
+               let packed = component.values.first.flatMap({ ($0 as? [Any])?.first }).flatMap({ int64($0) }) {
+                let rgb = LightkeyValues.unpackColor(packed)
+                if let slot = LightkeyValues.nearestSlot(red: rgb.red, green: rgb.green, blue: rgb.blue, in: map.settings[a] ?? []) {
+                    stats.colorWheelsMatched += 1
+                    return (a, slot.middle)
+                }
+            }
+        }
+        let family = key.trimmingCharacters(in: .decimalDigits)
+        stats.skip(family)
+        return nil
+    }
+
+    /// Lightkey preset effects to the closest built-in effect.
+    private static func presetEffects(_ inner: [String: Any], presetID: String, fixtures: [String: LightkeyFixtureInfo], stats: inout LightkeyImportStats) -> [CueEffect] {
+        var effects: [CueEffect] = []
+        for raw in (inner["effects"] as? [Any]) ?? [] {
+            guard let effect = dict(raw) else { continue }
+            let effectClass = int64(effect["effectClass"] as Any).map { Int(clamping: $0) } ?? 0
+            let feature = effect["feature"] as? String ?? ""
+            guard let kind = LightkeyEffects.kind(effectClass: effectClass, feature: feature) else {
+                stats.effectsSkipped += 1
+                continue
+            }
+            let ids = (dict(effect["extent"]) ?? [:]).keys.compactMap { fixtures[LightkeyValues.uuidKey($0)]?.id }.sorted()
+            guard !ids.isEmpty else { stats.effectsSkipped += 1; continue }
+            let params = effectParameters(effect["parameters"])
+            effects.append(CueEffect(
+                id: "\(presetID)-fx\(effects.count + 1)",
+                kind: kind,
+                speedHz: LightkeyEffects.speedHz(duration: number(params["duration"] as Any)),
+                phase: min(1, max(0, number(params["phase"] as Any) ?? number(params["shift0"] as Any) ?? 0)),
+                fan: min(1, max(0, number(params["phasing"] as Any) ?? number(params["chaseShift"] as Any) ?? 0)),
+                fixtureIDs: ids
+            ))
+            stats.effectsMapped += 1
+        }
+        return effects
+    }
+
+    /// The effect's archived parameter dictionary, scalar values only.
+    private static func effectParameters(_ value: Any?) -> [String: Any] {
+        guard let data = value as? Data,
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else { return [:] }
+        let graph = ArchiveGraph(objects: [])
+        guard let archive = graph.dictionaryValue(plist), let objects = archive["$objects"] as? [Any],
+              let top = graph.dictionaryValue(archive["$top"]) else { return [:] }
+        let inner = ArchiveGraph(objects: objects)
+        let root = inner.dictionary(top["root"])
+        var result: [String: Any] = [:]
+        for (key, raw) in root {
+            let value = inner.scalar(raw) as Any
+            if let n = value as? NSNumber { result[key] = n } else if let s = inner.string(value) { result[key] = s }
+        }
+        return result
+    }
+
+    private static func dict(_ value: Any?) -> [String: Any]? {
+        ArchiveGraph(objects: []).dictionaryValue(value)
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber {
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        if let d = value as? Double, d.isFinite { return d }
+        return nil
+    }
+
+    private static func int64(_ value: Any) -> Int64? {
+        if let n = value as? NSNumber { return n.int64Value }
+        if let i = value as? Int { return Int64(i) }
+        if let i = value as? Int64 { return i }
+        return nil
+    }
+
+    /// Capability settings with their DMX range. Range ends are signed bytes in the file.
+    private static func lightkeySettings(_ cap: [String: Any], graph: ArchiveGraph) -> [LightkeySetting] {
+        graph.array(cap["settings"]).map { setting in
+            let range = graph.object(setting["$0"]) ?? [:]
+            let from = LightkeyValues.dmxByte(graph.int(range["$0"]) ?? 0)
+            let to = LightkeyValues.dmxByte(graph.int(range["$1"]) ?? -1)
+            var params: [String: Any] = [:]
+            for (key, raw) in graph.dictionary(setting["params"]) {
+                // Scalars come back as archive references; nested objects come back already resolved.
+                let value = graph.scalar(raw) as Any
+                let record = graph.dictionaryValue(value)
+                let color = record.flatMap { $0["Cmps"] != nil ? $0 : graph.object($0["leftColor"]) }
+                if let text = value as? String {
+                    if text != "$null" { params[key] = text }
+                } else if let n = value as? NSNumber {
+                    params[key] = n
+                } else if let text = graph.string(value) {
+                    params[key] = text
+                } else if let color, let bytes = graph.data(color["Cmps"]), bytes.count >= 3 {
+                    params[key] = String(format: "%02x%02x%02x", bytes[bytes.startIndex], bytes[bytes.startIndex + 1], bytes[bytes.startIndex + 2])
+                }
+            }
+            return LightkeySetting(from: from, to: to, params: params)
+        }
+    }
+
+    /// Named DMX ranges for the channel editor: gobo slots, wheel colours, and custom names.
+    private static func capabilityRanges(_ settings: [LightkeySetting], className: String) -> [CapabilityRange] {
+        guard settings.count > 1 else { return [] }
+        return settings.map { setting in
+            let gobo = setting.params["goboIdentifier"] as? String
+            let color = className.contains("ColorWheel") ? setting.params["color"] as? String : nil
+            let name = (setting.params["name"] as? String)
+                ?? gobo.map { ($0.split(separator: ".").last.map(String.init) ?? $0).replacingOccurrences(of: "_", with: " ") }
+                ?? color
+                ?? "\(setting.from)-\(setting.to)"
+            return CapabilityRange(
+                name: name,
+                dmxFrom: min(setting.from, setting.to),
+                dmxTo: max(setting.from, setting.to),
+                kind: gobo != nil ? "gobo" : (color != nil ? "color" : "range"),
+                colorHex: color,
+                goboID: gobo
+            )
+        }
+    }
+
+    /// Lightkey beam index sets. Only single ranges are read; several ranges come back empty-with-count.
+    private static func beamIndexes(_ value: Any?, graph: ArchiveGraph) -> [Int] {
+        guard let set = graph.object(value) else { return [] }
+        let count = graph.int(set["NSRangeCount"]) ?? 0
+        if count == 1, let location = graph.int(set["NSLocation"]), let length = graph.int(set["NSLength"]), location >= 0, length > 0 {
+            return Array(location..<(location + min(length, 512)))
+        }
+        return count > 1 ? [-1, -1] : []
+    }
+
+    private static func lightkeyPhysical(_ profile: [String: Any], graph: ArchiveGraph) -> PhysicalData? {
+        let pan = graph.double(profile["panRange"]) ?? 0
+        let tilt = graph.double(profile["tiltRange"]) ?? 0
+        guard pan > 0 || tilt > 0 else { return nil }
+        return PhysicalData(panMax: pan > 0 ? pan : nil, tiltMax: tilt > 0 ? tilt : nil)
+    }
+
+    private static func countPresets(_ node: [String: Any], graph: ArchiveGraph, into found: inout Set<String>) {
+        if graph.className(node) == "LXPreset", let uuid = graph.uuidString(node["UUID"]) { found.insert(uuid) }
+        for child in graph.array(node["childNodes"]) { countPresets(child, graph: graph, into: &found) }
     }
 
     private static func profileWheels(_ personalities: [[String: Any]], graph: ArchiveGraph) -> [FixtureWheel] {
@@ -852,14 +1207,32 @@ struct ArchiveGraph {
         return nil
     }
 
+    /// A scalar, or the scalar an archive reference points at (dictionary values are references).
+    func scalar(_ value: Any?) -> Any? {
+        if value is NSNumber || value is Int || value is Double || value is Bool { return value }
+        guard dictionaryValue(value) != nil || !(value is String), let index = uid(value) else { return value }
+        let target = object(at: index)
+        return target is NSNumber || target is Int || target is Double || target is Bool ? target : value
+    }
+
     func int(_ value: Any?) -> Int? {
+        let value = scalar(value)
         if let value = value as? Int { return value }
-        if let value = value as? Double { return Int(value) }
-        if let value = value as? NSNumber { return value.intValue }
+        if let value = value as? Double {
+            // Int(Double) traps on NaN, infinity, and out-of-range values.
+            guard value.isFinite, abs(value) < 9.0e18 else { return nil }
+            return Int(value)
+        }
+        if let value = value as? NSNumber {
+            let d = value.doubleValue
+            guard d.isFinite else { return nil }
+            return value.intValue
+        }
         return nil
     }
 
     func double(_ value: Any?) -> Double? {
+        let value = scalar(value)
         if let value = value as? Double { return value }
         if let value = value as? Int { return Double(value) }
         if let value = value as? NSNumber { return value.doubleValue }
@@ -867,6 +1240,7 @@ struct ArchiveGraph {
     }
 
     func bool(_ value: Any?) -> Bool? {
+        let value = scalar(value)
         if let value = value as? Bool { return value }
         if let value = value as? NSNumber { return value.boolValue }
         return nil
@@ -935,7 +1309,8 @@ struct ArchiveGraph {
             }
         }
         if let value = Double(current) { values.append(value) }
-        return values
+        // Layout code turns these into Ints, so keep them finite and in range.
+        return values.map { $0.isFinite ? min(1_000_000, max(-1_000_000, $0)) : 0 }
     }
 
     /// Property lists on Linux decode dictionaries as `[AnyHashable: Any]`, which does not cast to `[String: Any]`.

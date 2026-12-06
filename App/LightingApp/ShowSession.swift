@@ -1656,14 +1656,27 @@ final class ShowSession: ObservableObject {
 
     func openShow() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
+        var types: [UTType] = [.json]
+        if let project = UTType(filenameExtension: "lightkeyproj") { types.append(project) }
+        panel.allowedContentTypes = types
+        panel.allowsOtherFileTypes = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        panel.message = "Open a show, or a Lightkey project (.lightkeyproj) to import it."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(url: url)
     }
 
     func open(url: URL) {
+        if url.pathExtension.lowercased() == "lightkeyproj" {
+            // A Lightkey project imports into a new, unsaved show; the original file is only read.
+            do {
+                importExternal(data: try Data(contentsOf: url), filename: url.lastPathComponent)
+            } catch {
+                alertText = "\(error)"
+            }
+            return
+        }
         do {
             let loaded = try Show.load(from: url)
             try host.install(loaded)

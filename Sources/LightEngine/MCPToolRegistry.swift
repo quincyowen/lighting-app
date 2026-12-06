@@ -3,7 +3,7 @@ import Foundation
 /// The lighting tools the MCP server offers, in one table.
 public enum MCPToolRegistry {
     /// Told to the client during initialize.
-    public static let instructions = "Drive the live lighting show. list_rig, list_presets, list_cues, get_stage, get_state, and get_dmx are read-only. set_color, set_gobo, and set_position take fixture or group ids. set_haze is a percent. build_song_cues and build_song_look name one cue per section (intro, verse, chorus, bridge). set_energy takes a fraction 0...1 or a song-energy mark 2...10 (8 is a chorus). import_cues writes the cues into the show file."
+    public static let instructions = "Drive the live lighting show. list_rig, list_presets, list_cues, get_stage, get_state, and get_dmx are read-only. set_color, set_gobo, and set_position take fixture or group ids. set_haze is a percent. build_song_cues and build_song_look name one cue per section (intro, verse, chorus, bridge). set_energy takes a fraction 0...1 or a song-energy mark 2...10 (8 is a chorus). import_cues writes the cues into the show file. import_lightkey converts a Lightkey project into a new show file."
 
     /// The show file `lightctl mcp` was started with; import_cues writes into it. nil when there is none.
     public static var showPath: String?
@@ -38,6 +38,7 @@ public enum MCPToolRegistry {
         (MCPSetColorTemperatureTool.spec, false, MCPSetColorTemperatureTool.call),
         (MCPGetStageTool.spec, true, MCPGetStageTool.call),
         (MCPCueFromSlideTool.spec, true, MCPCueFromSlideTool.call),
+        (MCPImportLightkeyTool.spec, false, { _, args in MCPImportLightkeyTool.call(args) }),
     ]
 
     public static var toolNames: [String] { entries.map { $0.spec.name } }

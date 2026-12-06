@@ -146,7 +146,8 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(show.midi.first?.channel, 2)
         XCTAssertEqual(show.midi.first?.note, 60)
         XCTAssertEqual(show.midi.first?.playbackID, show.playbacks.first?.id)
-        XCTAssertTrue(report.unmapped.contains("LXSequence"))
+        XCTAssertTrue(show.sequences.isEmpty, "a sequence with no steps is left out")
+        XCTAssertTrue(report.notes.first?.hasPrefix("Imported: 1 fixtures") == true)
         XCTAssertFalse(show.cues.first?.fixtureValues.keys.contains("1") == true)
     }
 
@@ -215,9 +216,13 @@ final class ImportTests: XCTestCase {
             "name": text("Dimmer"),
             "$class": intensityClass,
         ])
+        let componentClass = klass("LXColorComponentCapability")
+        let colorCaps = ["Red", "Green", "Blue"].enumerated().map { offset, name in
+            add(["channel": 2 + offset, "customName": text(name), "$class": componentClass])
+        }
         let personality = add([
             "name": text("3ch"),
-            "capabilities": list([cap], classRef: arrayClass),
+            "capabilities": list([cap] + colorCaps, classRef: arrayClass),
             "$class": personalityClass,
         ])
         let profile = add([
